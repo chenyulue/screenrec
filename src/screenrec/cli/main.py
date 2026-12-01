@@ -1,6 +1,7 @@
 """Argument parsing and entry point for the ``screenrec`` console command."""
 
 import argparse
+import signal
 import sys
 import threading
 from collections.abc import Sequence
@@ -124,6 +125,21 @@ def _stop_on_enter(session: DefaultRecordingSession) -> None:
             break
 
 
+def _install_sigterm_handler(session: DefaultRecordingSession) -> None:
+    """Turn SIGTERM into a graceful stop request (POSIX only).
+
+    Closing the terminal or ``docker stop`` delivers SIGTERM; without this
+    handler the process is killed outright and the MP4 is never finalized.
+    """
+    if sys.platform == "win32":
+        return
+
+    def _handler(signum: int, frame: object) -> None:
+        session.request_stop()
+
+    with suppress(ValueError, OSError):
+        signal.signal(signal.SIGTERM, _handler)
+
 @dataclass(frozen=True)
 class RunPlan:
     """The assembled recording: everything ``main`` needs to run it."""
@@ -214,6 +230,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     threading.Thread(target=_stop_on_enter, args=(plan.session,), daemon=True).start()
 
     plan.session.start()
+
+    _install_sigterm_handler(plan.session)
     try:
         plan.session.run()
     except KeyboardInterrupt:

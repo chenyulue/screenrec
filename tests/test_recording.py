@@ -147,6 +147,24 @@ def test_ctrl_c_triggers_graceful_stop(tmp_path: Path) -> None:
     _assert_single_valid_recording(tmp_path)
 
 
+
+@needs_ffprobe
+@pytest.mark.skipif(sys.platform != "posix", reason="SIGTERM test needs POSIX signals")
+def test_sigterm_triggers_graceful_stop(tmp_path: Path) -> None:
+    screenrec = shutil.which("screenrec")
+    assert screenrec is not None
+    proc = subprocess.Popen(
+        [screenrec, "--fps", "15"],
+        cwd=str(tmp_path),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    returncode = _drive_stop_trigger(proc, lambda p: p.send_signal(signal.SIGTERM))
+
+    assert returncode == 0
+    _assert_single_valid_recording(tmp_path)
+
 @needs_ffprobe
 def test_enter_triggers_graceful_stop(tmp_path: Path) -> None:
     screenrec = shutil.which("screenrec")
