@@ -89,7 +89,9 @@ def test_session_with_stub_wired_in_completes_normally() -> None:
 def test_session_defaults_to_noop_audio_stub() -> None:
     """v1 callers that pass no audio source still get the no-op stub wired in."""
     encoder = _RecordingEncoder()
-    session = DefaultRecordingSession(_NeverFailsSource(), encoder, fps=30, duration=0.1)
+    session = DefaultRecordingSession(
+        _NeverFailsSource(), encoder, fps=30, duration=0.1
+    )
     outcome = _run_session(session)
     assert outcome.status == "graceful"
     assert encoder.finalized

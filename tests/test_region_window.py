@@ -21,7 +21,9 @@ from screenrec.capture import WindowRect, _first_match, _parse_wmctrl_output
 from screenrec.cli.main import build_parser, main
 
 
-def run_screenrec(*args: str, cwd: Path | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
+def run_screenrec(
+    *args: str, cwd: Path | None = None, env: dict | None = None
+) -> subprocess.CompletedProcess:
     screenrec = shutil.which("screenrec")
     assert screenrec is not None, "screenrec console command is not installed"
     full_env = dict(os.environ)
@@ -39,7 +41,7 @@ def run_screenrec(*args: str, cwd: Path | None = None, env: dict | None = None) 
 
 
 def ffprobe_frames(path: Path) -> int:
-    """Return the number of decoded video frames; raises via assert on invalid output."""
+    """Return the decoded frame count, asserting on invalid ffprobe output."""
     ffprobe = shutil.which("ffprobe")
     assert ffprobe is not None, "ffprobe is not installed"
     result = subprocess.run(

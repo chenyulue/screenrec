@@ -58,7 +58,9 @@ class FfmpegFrameEncoder(FrameEncoder):
             "-pix_fmt", "yuv420p",
             output,
         ]
-        self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        self._proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE
+        )
 
     def push(self, frame: bytes) -> None:
         if self._proc.stdin is None:
@@ -89,7 +91,6 @@ class FfmpegFrameEncoder(FrameEncoder):
                 self._proc.stdin.close()
         with suppress(OSError):
             self._proc.wait()
-
 
 class NoopFrameEncoder(FrameEncoder):
     """A FrameEncoder that discards every frame and finalizes trivially.

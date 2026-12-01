@@ -25,7 +25,9 @@ def _configure_x11(name: str, restype, argtypes):
 
 
 XOpenDisplay = _configure_x11("XOpenDisplay", ctypes.c_void_p, [ctypes.c_char_p])
-XDefaultRootWindow = _configure_x11("XDefaultRootWindow", ctypes.c_ulong, [ctypes.c_void_p])
+XDefaultRootWindow = _configure_x11(
+    "XDefaultRootWindow", ctypes.c_ulong, [ctypes.c_void_p]
+)
 XCreateSimpleWindow = _configure_x11(
     "XCreateSimpleWindow",
     ctypes.c_ulong,
@@ -36,9 +38,13 @@ XCreateSimpleWindow = _configure_x11(
     ],
 )
 XMapWindow = _configure_x11("XMapWindow", None, [ctypes.c_void_p, ctypes.c_ulong])
-XStoreName = _configure_x11("XStoreName", None, [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_char_p])
+XStoreName = _configure_x11(
+    "XStoreName", None, [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_char_p]
+)
 XFlush = _configure_x11("XFlush", None, [ctypes.c_void_p])
-XInternAtom = _configure_x11("XInternAtom", ctypes.c_ulong, [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int])
+XInternAtom = _configure_x11(
+    "XInternAtom", ctypes.c_ulong, [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+)
 XChangeProperty = _configure_x11(
     "XChangeProperty",
     None,
@@ -69,7 +75,9 @@ def main() -> int:
         windows.append(win)
 
     ids = (ctypes.c_ulong * len(windows))(*windows)
-    XChangeProperty(display, root, atom_client_list, atom_window, 32, 0, ids, len(windows))
+    XChangeProperty(
+        display, root, atom_client_list, atom_window, 32, 0, ids, len(windows)
+    )
     XFlush(display)
     print("READY", flush=True)
     time.sleep(120)

@@ -90,9 +90,13 @@ def test_no_cursor_available_leaves_frame_untouched() -> None:
 
 def test_cursor_image_composited_at_hotspot() -> None:
     # 4x4 fully-opaque red cursor with its hotspot at (2, 2).
-    image = CursorImage(pixels=bytes((0, 0, 255, 255)) * 16, width=4, height=4, hotspot=(2, 2))
+    image = CursorImage(
+        pixels=bytes((0, 0, 255, 255)) * 16, width=4, height=4, hotspot=(2, 2)
+    )
     frame = _blank_frame()
-    CursorAnnotator(FRAME_W, FRAME_H, provider=_provider((10, 10), image)).annotate(frame)
+    CursorAnnotator(
+        FRAME_W, FRAME_H, provider=_provider((10, 10), image)
+    ).annotate(frame)
     # Image top-left is hotspot-adjusted: (10 - 2, 10 - 2) = (8, 8).
     for y in range(4):
         for x in range(4):
@@ -101,7 +105,9 @@ def test_cursor_image_composited_at_hotspot() -> None:
 
 def test_cursor_image_alpha_blends_with_frame() -> None:
     # 1x1 half-transparent red cursor over black: 255 * 128 / 255 = 128.
-    image = CursorImage(pixels=bytes((0, 0, 255, 128)), width=1, height=1, hotspot=(0, 0))
+    image = CursorImage(
+        pixels=bytes((0, 0, 255, 128)), width=1, height=1, hotspot=(0, 0)
+    )
     frame = _blank_frame()
     CursorAnnotator(FRAME_W, FRAME_H, provider=_provider((0, 0), image)).annotate(frame)
     assert _pixel(frame, 0, 0) == bytes((0, 0, 128, 255))
@@ -109,7 +115,9 @@ def test_cursor_image_alpha_blends_with_frame() -> None:
 
 def test_cursor_image_clipped_at_frame_edges() -> None:
     # 2x2 opaque red cursor placed with only its top-left pixel inside.
-    image = CursorImage(pixels=bytes((0, 0, 255, 255)) * 4, width=2, height=2, hotspot=(0, 0))
+    image = CursorImage(
+        pixels=bytes((0, 0, 255, 255)) * 4, width=2, height=2, hotspot=(0, 0)
+    )
     frame = _blank_frame()
     CursorAnnotator(
         FRAME_W, FRAME_H, provider=_provider((FRAME_W - 1, FRAME_H - 1), image)

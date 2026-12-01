@@ -21,7 +21,9 @@ import pytest
 from screenrec.encoder import FfmpegFrameEncoder
 
 
-def run_screenrec(*args: str, cwd: Path | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
+def run_screenrec(
+    *args: str, cwd: Path | None = None, env: dict | None = None
+) -> subprocess.CompletedProcess:
     screenrec = shutil.which("screenrec")
     assert screenrec is not None, "screenrec console command is not installed"
     full_env = dict(os.environ)
@@ -39,7 +41,7 @@ def run_screenrec(*args: str, cwd: Path | None = None, env: dict | None = None) 
 
 
 def ffprobe_frames(path: Path) -> int:
-    """Return the number of decoded video frames; raises via assert on invalid output."""
+    """Return the decoded frame count, asserting on invalid ffprobe output."""
     ffprobe = shutil.which("ffprobe")
     assert ffprobe is not None, "ffprobe is not installed"
     result = subprocess.run(
@@ -67,7 +69,9 @@ def _assert_single_valid_recording(tmp_path: Path) -> None:
     assert ffprobe_frames(files[0]) > 0
 
 
-def _drive_stop_trigger(proc: subprocess.Popen, trigger: Callable[[subprocess.Popen], None]) -> int:
+def _drive_stop_trigger(
+    proc: subprocess.Popen, trigger: Callable[[subprocess.Popen], None]
+) -> int:
     """Let the recording run, fire the stop trigger, wait for graceful exit."""
     time.sleep(3)
     trigger(proc)
@@ -90,7 +94,9 @@ def test_encoder_accepts_odd_frame_dimensions(tmp_path: Path) -> None:
 
 
 def test_duration_records_fullscreen_and_produces_valid_mp4(tmp_path: Path) -> None:
-    result = run_screenrec("--monitor", "1", "--duration", "1", "--fps", "15", cwd=tmp_path)
+    result = run_screenrec(
+        "--monitor", "1", "--duration", "1", "--fps", "15", cwd=tmp_path
+    )
 
     assert result.returncode == 0, result.stderr
     _assert_single_valid_recording(tmp_path)

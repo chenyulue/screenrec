@@ -352,7 +352,9 @@ def _find_window_x11(title_substring: str) -> WindowMatch:
 def _first_match(matches: list[WindowRect], title_substring: str) -> WindowMatch:
     if not matches:
         raise ValueError(f"no window matches title substring '{title_substring}'")
-    return WindowMatch(matches[0], _multiple_match_warning(len(matches), title_substring))
+    return WindowMatch(
+        matches[0], _multiple_match_warning(len(matches), title_substring)
+    )
 
 
 def _multiple_match_warning(count: int, title_substring: str) -> str | None:

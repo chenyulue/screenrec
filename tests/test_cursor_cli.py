@@ -36,7 +36,7 @@ def run_screenrec(*args: str, cwd: Path | None = None) -> subprocess.CompletedPr
 
 
 def ffprobe_frames(path: Path) -> int:
-    """Return the number of decoded video frames; raises via assert on invalid output."""
+    """Return the decoded frame count, asserting on invalid ffprobe output."""
     ffprobe = shutil.which("ffprobe")
     assert ffprobe is not None, "ffprobe is not installed"
     result = subprocess.run(
@@ -91,7 +91,7 @@ def _count_highlight_only(on_data: bytes, off_data: bytes) -> int:
 
 
 def _count_noise_only(on_data: bytes, off_data: bytes) -> int:
-    """Count pixels highlight-yellow in OFF but not ON (screen change, no annotation)."""
+    """Count OFF-only highlight-yellow pixels (screen change, not annotation)."""
     count = 0
     for i in range(0, min(len(on_data), len(off_data)) - 3, 4):
         if _is_highlight_pixel(off_data, i) and not _is_highlight_pixel(on_data, i):
