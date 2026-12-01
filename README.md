@@ -10,6 +10,13 @@ Linux aarch64 on an X11 display server.
 uv sync
 ```
 
+On Linux, microphone recording (`--audio`) additionally needs the PortAudio
+system library:
+
+```sh
+sudo apt-get install libportaudio2
+```
+
 ## Usage
 
 ```sh
@@ -22,6 +29,8 @@ Common options:
 - `--duration S` — record for S seconds, then stop gracefully and finalize the MP4.
 - `--fps F` — frame rate, 1–60 (default: 30).
 - `--output PATH` — output MP4 path (default: `./recordings/rec-YYYYMMDD-HHMMSS.mp4`; the directory is created if missing).
+- `--audio` / `--no-audio` — record microphone audio alongside the video (default: off).
+- `--mic DEVICE` — microphone device (index or name) for `--audio`; defaults to the system default.
 
 A recording runs until `--duration` elapses, or until you stop it with **Ctrl-C** or **Enter** — both trigger a graceful stop that finalizes the MP4 normally.
 
@@ -69,6 +78,16 @@ light-yellow highlight around it, so mouse movement is clearly visible. It is
 on by default; pass `--no-cursor-highlight` to produce a clean recording without
 it. When recording a region or window, the highlight is suppressed while the
 cursor is outside the captured area.
+
+### Audio recording
+
+Pass `--audio` to record the microphone alongside the video; the audio is
+muxed into the same MP4 as AAC. The system default microphone is used;
+`--mic DEVICE` selects another by index or name. Microphone capture is
+PortAudio-based: bundled with the `sounddevice` package on Windows, and the
+`libportaudio2` system package on Linux. If the microphone cannot be
+opened, the recording fails at startup with a clear error; recordings
+without `--audio` are unaffected.
 
 ### Preview window
 

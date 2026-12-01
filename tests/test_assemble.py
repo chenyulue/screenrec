@@ -10,6 +10,7 @@ from importlib import import_module
 
 import pytest
 
+from screenrec.audio import AudioFormat
 from screenrec.capture import WindowMatch, WindowRect
 from screenrec.cli.main import assemble, build_parser
 
@@ -118,3 +119,42 @@ def test_assemble_invalid_source_raises(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(cli_main, "RegionSource", _BadRegionSource)
     with pytest.raises(ValueError, match="invalid region"):
         assemble(_args("--region", "0,0,10,10"))
+
+
+def test_assemble_audio_wires_mic_and_encoder_format(monkeypatch, tmp_path) -> None:
+    cli_main = _patch(monkeypatch, tmp_path)
+    captured: dict = {}
+
+    class _FakeMic:
+        def __init__(self, device=None, audio_format=None) -> None:
+            captured["device"] = device
+            captured["mic_format"] = audio_format
+
+    class _CapturingEncoder:
+        def __init__(self, *args, **kwargs) -> None:
+            captured["encoder_format"] = kwargs.get("audio_format")
+
+    monkeypatch.setattr(cli_main, "MicAudioSource", _FakeMic)
+    monkeypatch.setattr(cli_main, "FfmpegFrameEncoder", _CapturingEncoder)
+
+    plan = assemble(_args("--audio", "--mic", "my mic"))
+
+    assert captured["device"] == "my mic"
+    assert captured["mic_format"] == AudioFormat(44100, 2)
+    assert captured["encoder_format"] == AudioFormat(44100, 2)
+    assert plan.output == tmp_path / "rec.mp4"
+
+
+def test_assemble_default_wires_no_audio(monkeypatch, tmp_path) -> None:
+    cli_main = _patch(monkeypatch, tmp_path)
+    captured: dict = {}
+
+    class _CapturingEncoder:
+        def __init__(self, *args, **kwargs) -> None:
+            captured["encoder_format"] = kwargs.get("audio_format")
+
+    monkeypatch.setattr(cli_main, "FfmpegFrameEncoder", _CapturingEncoder)
+
+    assemble(_args())
+
+    assert captured["encoder_format"] is None

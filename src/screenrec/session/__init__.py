@@ -101,6 +101,7 @@ class DefaultRecordingSession(RecordingSession):
                     "with the preview inside the captured area"
                 )
             self._source.set_exclude(rect)
+        self._audio.start()
         self._capture_thread.start()
         self._writer_thread.start()
         if self._duration is not None:
@@ -148,6 +149,7 @@ class DefaultRecordingSession(RecordingSession):
         self._writer_thread.join()
         if self._preview is not None:
             self._preview.close()
+        self._audio.stop()
         if self._error is not None:
             # Fatal stop: abort the encoding pipeline so the partial output
             # is flushed deterministically, and retain it unfinalized
@@ -155,6 +157,13 @@ class DefaultRecordingSession(RecordingSession):
             self._abort_encoder()
             outcome = SessionOutcome("fatal", self._error)
         else:
+            # Drain the audio tail captured before the stop, so the last
+            # chunks are muxed into the finalized file.
+            while (chunk := self._audio.sample()) is not None:
+                try:
+                    self._encoder.push_audio(chunk)
+                except Exception as exc:
+                    self._fail(exc)
             # Graceful stop: drain whatever is still queued so the tail of
             # the recording is not lost, then finalize normally.
             while not self._queue.empty():
@@ -258,10 +267,11 @@ class DefaultRecordingSession(RecordingSession):
                 except queue.Empty:
                     continue
                 self._encoder.push(frame)
-                # Audio data seam: pull one audio sample per frame. v1's
-                # no-op stub returns None and recordings stay pure video; a
-                # real audio source feeds the audio path from this exact
+                # Audio data seam: drain every audio chunk captured so far.
+                # v1's no-op stub returns None and recordings stay pure video;
+                # a real audio source feeds the audio path from this exact
                 # point, without restructuring the session.
-                self._audio.sample()
+                while (chunk := self._audio.sample()) is not None:
+                    self._encoder.push_audio(chunk)
         except Exception as exc:
             self._fail(exc)

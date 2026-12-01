@@ -11,6 +11,7 @@ dependencies = [
     "opencv-python>=5.1.0.95",
     "pygetwindow>=0.0.9; sys_platform == 'win32'",
     "pywin32>=0.300; sys_platform == 'win32'",
+    "sounddevice>=0.4.6",
 ]
 
 [dependency-groups]

@@ -11,6 +11,14 @@ from datetime import datetime
 from pathlib import Path
 
 from screenrec import __version__
+from screenrec.audio import (
+    DEFAULT_CHANNELS,
+    DEFAULT_SAMPLE_RATE,
+    AudioFormat,
+    AudioSource,
+    MicAudioSource,
+    NoopAudioSource,
+)
 from screenrec.capture import (
     FullscreenSource,
     RegionSource,
@@ -96,6 +104,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Show the capture live in a preview window without writing a video file",
     )
 
+    parser.add_argument(
+        "--audio",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Record microphone audio alongside the video (default: off)",
+    )
+    parser.add_argument(
+        "--mic",
+        metavar="DEVICE",
+        help="Microphone device (index or name) for --audio; default: system default",
+    )
+
     return parser
 
 
@@ -173,11 +193,20 @@ def assemble(args: argparse.Namespace) -> RunPlan:
     preview_only = args.preview_only
     preview_on = args.preview or preview_only
 
+    audio_format: AudioFormat | None = None
+    audio: AudioSource = NoopAudioSource()
+    if args.audio and not preview_only:
+        audio_format = AudioFormat(DEFAULT_SAMPLE_RATE, DEFAULT_CHANNELS)
+        audio = MicAudioSource(device=args.mic, audio_format=audio_format)
+
     output: Path | None = None
     if not preview_only:
         output = Path(args.output) if args.output else default_output_path()
         output.parent.mkdir(parents=True, exist_ok=True)
-        encoder = FfmpegFrameEncoder(source.width, source.height, args.fps, str(output))
+        encoder = FfmpegFrameEncoder(
+            source.width, source.height, args.fps, str(output),
+            audio_format=audio_format,
+        )
     else:
         encoder = NoopFrameEncoder()
 
@@ -187,7 +216,7 @@ def assemble(args: argparse.Namespace) -> RunPlan:
         preview = OpenCvPreview(source.width, source.height, position)
 
     session = DefaultRecordingSession(
-        source, encoder, args.fps, args.duration, preview=preview
+        source, encoder, args.fps, args.duration, audio=audio, preview=preview
     )
     return RunPlan(
         source=source,
@@ -229,7 +258,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     threading.Thread(target=_stop_on_enter, args=(plan.session,), daemon=True).start()
 
-    plan.session.start()
+    try:
+        plan.session.start()
+    except (OSError, RuntimeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
     _install_sigterm_handler(plan.session)
     try:
