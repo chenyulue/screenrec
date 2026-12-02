@@ -219,8 +219,16 @@ def _ffprobe_audio_codec(path: Path) -> str:
     assert ffprobe is not None, "ffprobe is not installed"
     result = subprocess.run(
         [
-            ffprobe, "-v", "error", "-select_streams", "a",
-            "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(path),
+            ffprobe,
+            "-v",
+            "error",
+            "-select_streams",
+            "a",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "csv=p=0",
+            str(path),
         ],
         capture_output=True,
         text=True,
@@ -235,9 +243,17 @@ def _ffprobe_video_frames(path: Path) -> int:
     assert ffprobe is not None, "ffprobe is not installed"
     result = subprocess.run(
         [
-            ffprobe, "-v", "error", "-count_frames",
-            "-select_streams", "v:0",
-            "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(path),
+            ffprobe,
+            "-v",
+            "error",
+            "-count_frames",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=nb_read_frames",
+            "-of",
+            "csv=p=0",
+            str(path),
         ],
         capture_output=True,
         text=True,

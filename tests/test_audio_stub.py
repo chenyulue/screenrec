@@ -6,6 +6,7 @@ audio abstraction dependency through it and pulls its data seam, and a
 session wired with the stub completes normally producing pure video (no real
 audio source exists).
 """
+
 import threading
 
 from screenrec.audio import AudioSource, NoopAudioSource

@@ -49,10 +49,17 @@ def ffprobe_frames(path: Path) -> int:
     assert ffprobe is not None, "ffprobe is not installed"
     result = subprocess.run(
         [
-            ffprobe, "-v", "error", "-count_frames",
-            "-select_streams", "v:0",
-            "-show_entries", "stream=nb_read_frames",
-            "-of", "csv=p=0", str(path),
+            ffprobe,
+            "-v",
+            "error",
+            "-count_frames",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=nb_read_frames",
+            "-of",
+            "csv=p=0",
+            str(path),
         ],
         capture_output=True,
         text=True,
@@ -68,9 +75,18 @@ def decode_frame_bgra(path: Path) -> bytes:
     assert ffmpeg is not None, "ffmpeg is not installed"
     result = subprocess.run(
         [
-            ffmpeg, "-v", "error", "-i", str(path),
-            "-frames:v", "1",
-            "-f", "rawvideo", "-pix_fmt", "bgra", "-",
+            ffmpeg,
+            "-v",
+            "error",
+            "-i",
+            str(path),
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "bgra",
+            "-",
         ],
         capture_output=True,
         check=False,
@@ -122,8 +138,16 @@ ANNOTATION_MIN_PIXELS = 40
 def _record(tmp_path: Path, name: str, *extra: str) -> Path:
     output = tmp_path / f"{name}.mp4"
     result = run_screenrec(
-        "--monitor", "1", "--duration", "1", "--fps", "15",
-        "--output", str(output), *extra, cwd=tmp_path,
+        "--monitor",
+        "1",
+        "--duration",
+        "1",
+        "--fps",
+        "15",
+        "--output",
+        str(output),
+        *extra,
+        cwd=tmp_path,
     )
     assert result.returncode == 0, result.stderr
     return output

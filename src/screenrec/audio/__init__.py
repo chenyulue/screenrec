@@ -33,17 +33,15 @@ class AudioFormat:
     sample_rate: int
     channels: int
 
+
 class AudioStream(Protocol):
     """The minimal stream surface ``MicAudioSource`` needs (PortAudio or a fake)."""
 
-    def start(self) -> None:
-        ...
+    def start(self) -> None: ...
 
-    def stop(self) -> None:
-        ...
+    def stop(self) -> None: ...
 
-    def close(self) -> None:
-        ...
+    def close(self) -> None: ...
 
 
 class AudioSource(ABC):
@@ -122,9 +120,7 @@ class MicAudioSource(AudioSource):
         except OSError as exc:
             raise RuntimeError(f"microphone capture unavailable: {exc}") from exc
 
-    def _on_audio(
-        self, indata: Any, frames: int, time: Any, status: Any
-    ) -> None:
+    def _on_audio(self, indata: Any, frames: int, time: Any, status: Any) -> None:
         if self._stop_event.is_set():
             return
         with suppress(queue.Full):

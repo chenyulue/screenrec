@@ -160,6 +160,7 @@ def _install_sigterm_handler(session: DefaultRecordingSession) -> None:
     with suppress(ValueError, OSError):
         signal.signal(signal.SIGTERM, _handler)
 
+
 @dataclass(frozen=True)
 class RunPlan:
     """The assembled recording: everything ``main`` needs to run it."""
@@ -204,7 +205,10 @@ def assemble(args: argparse.Namespace) -> RunPlan:
         output = Path(args.output) if args.output else default_output_path()
         output.parent.mkdir(parents=True, exist_ok=True)
         encoder = FfmpegFrameEncoder(
-            source.width, source.height, args.fps, str(output),
+            source.width,
+            source.height,
+            args.fps,
+            str(output),
             audio_format=audio_format,
         )
     else:

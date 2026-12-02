@@ -46,10 +46,17 @@ def ffprobe_frames(path: Path) -> int:
     assert ffprobe is not None, "ffprobe is not installed"
     result = subprocess.run(
         [
-            ffprobe, "-v", "error", "-count_frames",
-            "-select_streams", "v:0",
-            "-show_entries", "stream=nb_read_frames",
-            "-of", "csv=p=0", str(path),
+            ffprobe,
+            "-v",
+            "error",
+            "-count_frames",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=nb_read_frames",
+            "-of",
+            "csv=p=0",
+            str(path),
         ],
         capture_output=True,
         text=True,
@@ -62,6 +69,8 @@ def ffprobe_frames(path: Path) -> int:
 needs_ffprobe = pytest.mark.skipif(
     shutil.which("ffprobe") is None, reason="ffprobe is not installed"
 )
+
+
 def _assert_single_valid_recording(tmp_path: Path) -> None:
     files = list((tmp_path / "recordings").glob("rec-*.mp4"))
     assert len(files) == 1
@@ -80,6 +89,7 @@ def _drive_stop_trigger(
     finally:
         if proc.poll() is None:
             proc.kill()
+
 
 @needs_ffprobe
 @needs_ffprobe
@@ -147,7 +157,6 @@ def test_ctrl_c_triggers_graceful_stop(tmp_path: Path) -> None:
     _assert_single_valid_recording(tmp_path)
 
 
-
 @needs_ffprobe
 @pytest.mark.skipif(sys.platform != "posix", reason="SIGTERM test needs POSIX signals")
 def test_sigterm_triggers_graceful_stop(tmp_path: Path) -> None:
@@ -164,6 +173,7 @@ def test_sigterm_triggers_graceful_stop(tmp_path: Path) -> None:
 
     assert returncode == 0
     _assert_single_valid_recording(tmp_path)
+
 
 @needs_ffprobe
 def test_enter_triggers_graceful_stop(tmp_path: Path) -> None:
