@@ -14,7 +14,12 @@ import pytest
 
 from screenrec.audio import AudioFormat, AudioSource, MicAudioSource
 from screenrec.capture import WindowRect, WindowSource
-from screenrec.encoder import FfmpegFrameEncoder, FrameEncoder
+from screenrec.encoder import (
+    AudioMuxer,
+    FfmpegAudioMuxer,
+    FfmpegFrameEncoder,
+    FrameEncoder,
+)
 from screenrec.session import DefaultRecordingSession, SessionOutcome
 
 AUDIO_FORMAT = AudioFormat(8000, 1)  # small rate keeps test chunks tiny
@@ -34,25 +39,41 @@ class _NeverFailsSource(WindowSource):
 
 
 class _RecordingEncoder(FrameEncoder):
-    """Records pushed frames and audio chunks; tracks finalize/abort."""
+    """Records pushed frames; tracks finalize/abort."""
 
     def __init__(self) -> None:
         self.frames: list[bytes] = []
-        self.audio: list[bytes] = []
         self.finalized = False
         self.aborted = False
 
     def push(self, frame: bytes) -> None:
         self.frames.append(frame)
 
-    def push_audio(self, chunk: bytes) -> None:
-        self.audio.append(chunk)
-
     def finalize(self) -> None:
         self.finalized = True
 
     def abort(self) -> None:
         self.aborted = True
+
+
+class _RecordingMuxer(AudioMuxer):
+    """Records pushed audio chunks; ``used`` tracks whether any arrived."""
+
+    def __init__(self) -> None:
+        self.audio: list[bytes] = []
+
+    @property
+    def used(self) -> bool:
+        return bool(self.audio)
+
+    def push_audio(self, chunk: bytes) -> None:
+        self.audio.append(chunk)
+
+    def mux(self, video_tmp: Path, output: str) -> None:
+        pass
+
+    def abort(self) -> None:
+        pass
 
 
 class _FakeStream:
@@ -178,31 +199,33 @@ def test_session_starts_and_stops_the_audio_source() -> None:
     assert audio.started and audio.stopped
 
 
-def test_session_feeds_audio_chunks_to_encoder() -> None:
+def test_session_feeds_audio_chunks_to_muxer() -> None:
     chunks = [b"\x01" * 4, b"\x02" * 4, b"\x03" * 4]
     audio = _ScriptedAudio(chunks)
     encoder = _RecordingEncoder()
+    muxer = _RecordingMuxer()
     session = DefaultRecordingSession(
-        _NeverFailsSource(), encoder, 30, 0.2, audio=audio
+        _NeverFailsSource(), encoder, 30, 0.2, audio=audio, muxer=muxer
     )
     outcome = _run_session(session)
     assert outcome.status == "graceful"
-    assert encoder.audio == chunks
+    assert muxer.audio == chunks
     assert encoder.finalized
 
 
 def test_session_drains_audio_tail_on_stop() -> None:
     # Chunks that arrive only after the stop request must still reach the
-    # encoder, so the tail of the recording is not lost.
+    # muxer, so the tail of the recording is not lost.
     chunks = [b"\x01" * 4] * 20
     audio = _TailAudio(chunks)
     encoder = _RecordingEncoder()
+    muxer = _RecordingMuxer()
     session = DefaultRecordingSession(
-        _NeverFailsSource(), encoder, 30, 0.1, audio=audio
+        _NeverFailsSource(), encoder, 30, 0.1, audio=audio, muxer=muxer
     )
     outcome = _run_session(session)
     assert outcome.status == "graceful"
-    assert encoder.audio == chunks
+    assert muxer.audio == chunks
     assert encoder.finalized
 
 
@@ -267,12 +290,13 @@ def _ffprobe_video_frames(path: Path) -> int:
 @needs_ffmpeg
 def test_encoder_muxes_audio_into_output(tmp_path: Path) -> None:
     output = tmp_path / "mux.mp4"
-    encoder = FfmpegFrameEncoder(32, 32, 10, str(output), audio_format=AUDIO_FORMAT)
+    muxer = FfmpegAudioMuxer(AUDIO_FORMAT, str(output))
+    encoder = FfmpegFrameEncoder(32, 32, 10, str(output), muxer=muxer)
     frame = bytes(32 * 32 * 4)
     for _ in range(5):
         encoder.push(frame)
     for _ in range(5):
-        encoder.push_audio(b"\x00" * 1600)  # 0.5 s total: matches the video
+        muxer.push_audio(b"\x00" * 1600)  # 0.5 s total: matches the video
     encoder.finalize()
 
     assert output.is_file()
@@ -285,11 +309,11 @@ def test_encoder_muxes_audio_into_output(tmp_path: Path) -> None:
 @needs_ffmpeg
 def test_encoder_without_audio_chunks_stays_video_only(tmp_path: Path) -> None:
     output = tmp_path / "noaudio.mp4"
-    encoder = FfmpegFrameEncoder(32, 32, 10, str(output), audio_format=AUDIO_FORMAT)
+    muxer = FfmpegAudioMuxer(AUDIO_FORMAT, str(output))
+    encoder = FfmpegFrameEncoder(32, 32, 10, str(output), muxer=muxer)
     for _ in range(3):
         encoder.push(bytes(32 * 32 * 4))
     encoder.finalize()
-
     assert output.is_file()
     assert _ffprobe_audio_codec(output) == ""  # no audio stream
     assert _ffprobe_video_frames(output) == 3
@@ -300,9 +324,10 @@ def test_encoder_without_audio_chunks_stays_video_only(tmp_path: Path) -> None:
 @needs_ffmpeg
 def test_encoder_abort_with_audio_retains_partial_output(tmp_path: Path) -> None:
     output = tmp_path / "partial.mp4"
-    encoder = FfmpegFrameEncoder(32, 32, 10, str(output), audio_format=AUDIO_FORMAT)
+    muxer = FfmpegAudioMuxer(AUDIO_FORMAT, str(output))
+    encoder = FfmpegFrameEncoder(32, 32, 10, str(output), muxer=muxer)
     encoder.push(bytes(32 * 32 * 4))
-    encoder.push_audio(b"\x00" * 400)
+    muxer.push_audio(b"\x00" * 400)
     encoder.abort()
 
     # The stage-1 intermediate is retained at the output path; temps are gone.

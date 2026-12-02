@@ -28,7 +28,14 @@ from screenrec.capture import (
     find_window,
     list_windows,
 )
-from screenrec.encoder import FfmpegFrameEncoder, FrameEncoder, NoopFrameEncoder
+from screenrec.encoder import (
+    AudioMuxer,
+    FfmpegAudioMuxer,
+    FfmpegFrameEncoder,
+    FrameEncoder,
+    NoopFrameEncoder,
+    NullAudioMuxer,
+)
 from screenrec.preview import OpenCvPreview, Preview, resolve_placement
 from screenrec.session import DefaultRecordingSession
 
@@ -204,12 +211,20 @@ def assemble(args: argparse.Namespace) -> RunPlan:
     if not preview_only:
         output = Path(args.output) if args.output else default_output_path()
         output.parent.mkdir(parents=True, exist_ok=True)
+    # The audio-muxing seam: a real ffmpeg muxer when audio is recorded, a
+    # no-op muxer otherwise. One instance is shared by the encoder and session.
+    muxer: AudioMuxer = (
+        FfmpegAudioMuxer(audio_format, str(output))
+        if audio_format is not None
+        else NullAudioMuxer()
+    )
+    if not preview_only:
         encoder = FfmpegFrameEncoder(
             source.width,
             source.height,
             args.fps,
             str(output),
-            audio_format=audio_format,
+            muxer=muxer,
         )
     else:
         encoder = NoopFrameEncoder()
@@ -220,7 +235,13 @@ def assemble(args: argparse.Namespace) -> RunPlan:
         preview = OpenCvPreview(source.width, source.height, position)
 
     session = DefaultRecordingSession(
-        source, encoder, args.fps, args.duration, audio=audio, preview=preview
+        source,
+        encoder,
+        args.fps,
+        args.duration,
+        audio=audio,
+        muxer=muxer,
+        preview=preview,
     )
     return RunPlan(
         source=source,

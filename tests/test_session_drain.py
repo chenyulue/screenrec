@@ -1,19 +1,21 @@
 """Focused tests for the session's audio-drain policy (candidate-1 deepening).
 
 The seam under test is ``DefaultRecordingSession._drain_audio``: the single
-owner of the audio-to-encoder drain invariant. A fake ``AudioSource`` and a
-fake ``FrameEncoder`` are injected via the constructor; no threads, no ffmpeg,
+owner of the audio-to-muxer drain invariant. A fake ``AudioSource`` and a
+fake ``AudioMuxer`` are injected via the constructor; no threads, no ffmpeg,
 no platform. Three invariants are asserted directly:
 
-- every captured chunk reaches the encoder (drain-to-empty);
+- every captured chunk reaches the muxer (drain-to-empty);
 - a single push error fails fast: the drain stops and the session error is set;
 - the drain ignores ``_stop_event``, so the tail captured before a stop is
   never lost.
 """
 
+from pathlib import Path
+
 from screenrec.audio import AudioSource
 from screenrec.capture import WindowRect, WindowSource
-from screenrec.encoder import FrameEncoder
+from screenrec.encoder import AudioMuxer, NoopFrameEncoder
 from screenrec.session import DefaultRecordingSession
 
 
@@ -29,7 +31,7 @@ class _ChunkAudioSource(AudioSource):
         return None
 
 
-class _DrainEncoder(FrameEncoder):
+class _DrainMuxer(AudioMuxer):
     """Records audio chunks; raises on the ``fail_after``-th push."""
 
     def __init__(self, fail_after: int | None = None) -> None:
@@ -37,16 +39,17 @@ class _DrainEncoder(FrameEncoder):
         self._n = 0
         self.audio: list[bytes] = []
 
-    def push(self, frame: bytes) -> None:
-        pass  # not exercised by _drain_audio
+    @property
+    def used(self) -> bool:
+        return bool(self.audio)
 
     def push_audio(self, chunk: bytes) -> None:
         self._n += 1
         if self._fail_after is not None and self._n > self._fail_after:
-            raise RuntimeError("encoder rejected audio chunk")
+            raise RuntimeError("muxer rejected audio chunk")
         self.audio.append(chunk)
 
-    def finalize(self) -> None:
+    def mux(self, video_tmp: Path, output: str) -> None:
         pass
 
     def abort(self) -> None:
@@ -66,42 +69,45 @@ class _DummySource(WindowSource):
         return []
 
 
-def _session(audio: AudioSource, encoder: FrameEncoder) -> DefaultRecordingSession:
-    return DefaultRecordingSession(_DummySource(), encoder, fps=30, audio=audio)
+def _session(audio: AudioSource, muxer: AudioMuxer) -> DefaultRecordingSession:
+    # The encoder is not exercised by _drain_audio; a no-op encoder stands in.
+    return DefaultRecordingSession(
+        _DummySource(), NoopFrameEncoder(), fps=30, audio=audio, muxer=muxer
+    )
 
 
 def test_drain_pushes_every_chunk() -> None:
     audio = _ChunkAudioSource([b"a", b"b", b"c"])
-    encoder = _DrainEncoder()
-    session = _session(audio, encoder)
+    muxer = _DrainMuxer()
+    session = _session(audio, muxer)
 
     session._drain_audio()
 
-    assert encoder.audio == [b"a", b"b", b"c"]
+    assert muxer.audio == [b"a", b"b", b"c"]
     assert session._error is None
 
 
 def test_drain_fails_fast_on_push_error() -> None:
     audio = _ChunkAudioSource([b"a", b"b", b"c", b"d"])
-    encoder = _DrainEncoder(fail_after=1)  # raise on the 2nd chunk
-    session = _session(audio, encoder)
+    muxer = _DrainMuxer(fail_after=1)  # raise on the 2nd chunk
+    session = _session(audio, muxer)
 
     session._drain_audio()
 
-    assert encoder.audio == [b"a"], "drain must stop at the first push error"
+    assert muxer.audio == [b"a"], "drain must stop at the first push error"
     assert session._error is not None
     assert "rejected audio chunk" in str(session._error)
 
 
 def test_drain_ignores_stop_event_so_tail_is_not_lost() -> None:
     """The drain must not check ``_stop_event``: the tail captured before a
-    stop still reaches the encoder (candidate-1 invariant)."""
+    stop still reaches the muxer (candidate-1 invariant)."""
     audio = _ChunkAudioSource([b"a", b"b"])
-    encoder = _DrainEncoder()
-    session = _session(audio, encoder)
+    muxer = _DrainMuxer()
+    session = _session(audio, muxer)
     session._stop_event.set()  # a stop is already requested
 
     session._drain_audio()
 
-    assert encoder.audio == [b"a", b"b"]
+    assert muxer.audio == [b"a", b"b"]
     assert session._error is None

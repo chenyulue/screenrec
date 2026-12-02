@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from screenrec.encoder import FfmpegFrameEncoder
+from screenrec.encoder import FfmpegFrameEncoder, NullAudioMuxer
 
 
 def run_screenrec(
@@ -96,7 +96,7 @@ def _drive_stop_trigger(
 def test_encoder_accepts_odd_frame_dimensions(tmp_path: Path) -> None:
     """libx264 requires even dimensions; odd capture sizes must still encode."""
     output = tmp_path / "odd.mp4"
-    encoder = FfmpegFrameEncoder(474, 359, 15, str(output))
+    encoder = FfmpegFrameEncoder(474, 359, 15, str(output), muxer=NullAudioMuxer())
     encoder.push(b"\x00" * 474 * 359 * 4)
     encoder.finalize()
     assert output.is_file()

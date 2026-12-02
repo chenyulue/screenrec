@@ -15,7 +15,7 @@ from typing import Literal
 
 from screenrec.audio import AudioSource, NoopAudioSource
 from screenrec.capture import WindowSource
-from screenrec.encoder import FrameEncoder
+from screenrec.encoder import AudioMuxer, FrameEncoder, NullAudioMuxer
 from screenrec.preview import Preview
 
 
@@ -62,6 +62,7 @@ class DefaultRecordingSession(RecordingSession):
         duration: float | None = None,
         audio: AudioSource | None = None,
         preview: Preview | None = None,
+        muxer: AudioMuxer | None = None,
     ) -> None:
         self._source = source
         self._encoder = encoder
@@ -71,6 +72,9 @@ class DefaultRecordingSession(RecordingSession):
         # defaults to the no-op stub.
         self._audio = audio if audio is not None else NoopAudioSource()
         self._preview = preview
+        # The audio-muxing seam; defaults to the no-op muxer so recordings
+        # without audio never need a None check in the drain.
+        self._muxer = muxer if muxer is not None else NullAudioMuxer()
         self._queue: queue.Queue[bytes] = queue.Queue(maxsize=self.QUEUE_SIZE)
         self._preview_queue: queue.Queue[bytes] = queue.Queue(maxsize=self.QUEUE_SIZE)
         self._stop_event = threading.Event()
@@ -196,16 +200,16 @@ class DefaultRecordingSession(RecordingSession):
         self._stop_event.set()
 
     def _drain_audio(self) -> None:
-        """Push every captured audio chunk into the encoder; stop on first error.
+        """Push every captured audio chunk into the muxer; stop on first error.
 
-        Single owner of the audio-to-encoder drain invariant. Drains until the
+        Single owner of the audio-to-muxer drain invariant. Drains until the
         source is empty (it does not check ``_stop_event``, so the tail captured
         before a stop is never lost); the only early exit is a push error, which
         calls ``_fail`` and stops the drain (fail-fast).
         """
         while (chunk := self._audio.sample()) is not None:
             try:
-                self._encoder.push_audio(chunk)
+                self._muxer.push_audio(chunk)
             except Exception as exc:
                 self._fail(exc)
                 return
