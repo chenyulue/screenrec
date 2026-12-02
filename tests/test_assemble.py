@@ -11,7 +11,8 @@ from importlib import import_module
 import pytest
 
 from screenrec.audio import AudioFormat
-from screenrec.capture import WindowMatch, WindowRect
+from screenrec.capture import WindowRect
+from screenrec.capture.window_matching import WindowMatch
 from screenrec.cli.main import assemble, build_parser
 from screenrec.encoder import FfmpegAudioMuxer, NullAudioMuxer
 

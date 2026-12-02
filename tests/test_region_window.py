@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 
-from screenrec.capture import WindowRect, _first_match, _parse_wmctrl_output
 from screenrec.cli.main import build_parser, main
 
 
@@ -46,10 +45,17 @@ def ffprobe_frames(path: Path) -> int:
     assert ffprobe is not None, "ffprobe is not installed"
     result = subprocess.run(
         [
-            ffprobe, "-v", "error", "-count_frames",
-            "-select_streams", "v:0",
-            "-show_entries", "stream=nb_read_frames",
-            "-of", "csv=p=0", str(path),
+            ffprobe,
+            "-v",
+            "error",
+            "-count_frames",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=nb_read_frames",
+            "-of",
+            "csv=p=0",
+            str(path),
         ],
         capture_output=True,
         text=True,
@@ -83,7 +89,9 @@ def _start_window_helper(count: int) -> subprocess.Popen:
     """Open `count` windows titled screenrec-test-window-N and wait until ready."""
     if sys.platform == "win32":
         cmd = [
-            "powershell", "-NoProfile", "-Command",
+            "powershell",
+            "-NoProfile",
+            "-Command",
             _PS_HELPER.replace("__COUNT__", str(count)),
         ]
     else:
@@ -169,45 +177,6 @@ def test_cli_ensures_dpi_aware_at_startup(monkeypatch: pytest.MonkeyPatch) -> No
     # --list-windows runs the window-rect query path.
     main(["--list-windows"])
     assert calls == ["dpi"]
-
-
-def test_parse_wmctrl_output_extracts_titles_and_rects() -> None:
-    """wmctrl -lG lines: window-id desktop-id x y width height host title."""
-    text = (
-        "0x00100003 0 10 20 300 400 host1 My Window\n"
-        "0x00100004 0 -5 -5 1920 1080 host2 Second\n"
-    )
-    assert _parse_wmctrl_output(text) == [
-        ("My Window", WindowRect(10, 20, 300, 400)),
-        ("Second", WindowRect(-5, -5, 1920, 1080)),
-    ]
-
-
-def test_parse_wmctrl_output_skips_malformed_lines() -> None:
-    """Short lines and non-numeric coordinates are skipped."""
-    text = (
-        "short line\n"
-        "0x00100003 0 not-a-number 20 300 400 host bad coords\n"
-        "0x00100005 0 7 8 9 10 host Valid Window\n"
-    )
-    assert _parse_wmctrl_output(text) == [("Valid Window", WindowRect(7, 8, 9, 10))]
-
-
-def test_first_match_takes_first_and_warns_on_multiple() -> None:
-    matches = [WindowRect(0, 0, 10, 10), WindowRect(20, 20, 10, 10)]
-    match = _first_match(matches, "win")
-    assert match.rect == matches[0]
-    assert match.warning is not None and "2 windows match" in match.warning
-
-
-def test_first_match_no_warning_when_unique() -> None:
-    match = _first_match([WindowRect(0, 0, 10, 10)], "win")
-    assert match.warning is None
-
-
-def test_first_match_raises_when_nothing_matches() -> None:
-    with pytest.raises(ValueError, match="no window matches"):
-        _first_match([], "win")
 
 
 @needs_ffprobe

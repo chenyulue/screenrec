@@ -25,9 +25,8 @@ from screenrec.capture import (
     WindowRect,
     WindowSource,
     ensure_dpi_aware,
-    find_window,
-    list_windows,
 )
+from screenrec.capture.window_matching import find_window, list_windows
 from screenrec.encoder import (
     AudioMuxer,
     FfmpegAudioMuxer,
