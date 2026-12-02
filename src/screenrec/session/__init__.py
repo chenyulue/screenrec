@@ -159,11 +159,7 @@ class DefaultRecordingSession(RecordingSession):
         else:
             # Drain the audio tail captured before the stop, so the last
             # chunks are muxed into the finalized file.
-            while (chunk := self._audio.sample()) is not None:
-                try:
-                    self._encoder.push_audio(chunk)
-                except Exception as exc:
-                    self._fail(exc)
+            self._drain_audio()
             # Graceful stop: drain whatever is still queued so the tail of
             # the recording is not lost, then finalize normally.
             while not self._queue.empty():
@@ -198,6 +194,21 @@ class DefaultRecordingSession(RecordingSession):
         if self._error is None:
             self._error = exc
         self._stop_event.set()
+
+    def _drain_audio(self) -> None:
+        """Push every captured audio chunk into the encoder; stop on first error.
+
+        Single owner of the audio-to-encoder drain invariant. Drains until the
+        source is empty (it does not check ``_stop_event``, so the tail captured
+        before a stop is never lost); the only early exit is a push error, which
+        calls ``_fail`` and stops the drain (fail-fast).
+        """
+        while (chunk := self._audio.sample()) is not None:
+            try:
+                self._encoder.push_audio(chunk)
+            except Exception as exc:
+                self._fail(exc)
+                return
 
     def _capture_loop(self) -> None:
         interval = 1.0 / self._fps
@@ -268,10 +279,6 @@ class DefaultRecordingSession(RecordingSession):
                     continue
                 self._encoder.push(frame)
                 # Audio data seam: drain every audio chunk captured so far.
-                # v1's no-op stub returns None and recordings stay pure video;
-                # a real audio source feeds the audio path from this exact
-                # point, without restructuring the session.
-                while (chunk := self._audio.sample()) is not None:
-                    self._encoder.push_audio(chunk)
+                self._drain_audio()
         except Exception as exc:
             self._fail(exc)
