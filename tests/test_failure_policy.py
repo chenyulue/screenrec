@@ -64,12 +64,13 @@ class _RecordingEncoder(FrameEncoder):
 def _run_to_completion(
     session: DefaultRecordingSession, timeout: float = 10.0
 ) -> SessionOutcome:
-    """Start and run the session in a thread, wait for it to finish."""
-    t = threading.Thread(target=session.run, daemon=True)
+    """Drive the session to its stop and return the outcome."""
+    outcome: list[SessionOutcome] = []
+    t = threading.Thread(target=lambda: outcome.append(session.run()), daemon=True)
     t.start()
     t.join(timeout=timeout)
     assert not t.is_alive(), f"session did not stop within {timeout}s"
-    return session.stop()
+    return outcome[0]
 
 
 def test_window_disappearing_mid_session_triggers_fatal_stop() -> None:
@@ -118,7 +119,6 @@ def test_graceful_stop_finalizes_without_error() -> None:
     encoder = _RecordingEncoder()
     session = DefaultRecordingSession(_NeverFails(), encoder, fps=30, duration=0.1)
 
-    session.start()
     outcome = session.run()  # timer fires after 0.1s → graceful stop
 
     assert outcome.status == "graceful"
@@ -137,14 +137,16 @@ def test_drain_failure_flips_stop_to_fatal() -> None:
     encoder = _RecordingEncoder(fail_after=1, delay=0.3)
     session = DefaultRecordingSession(source, encoder, fps=30)
 
-    run_thread = threading.Thread(target=session.run, daemon=True)
+    result: list[SessionOutcome] = []
+    run_thread = threading.Thread(
+        target=lambda: result.append(session.run()), daemon=True
+    )
     run_thread.start()
     time.sleep(0.15)  # let the capture fill the queue while the writer is slow
     session.request_stop()
     run_thread.join(timeout=15.0)
     assert not run_thread.is_alive(), "session did not stop within 15s"
-
-    outcome = session.stop()
+    outcome = result[0]
 
     assert outcome.status == "fatal"
     assert "encoder died" in str(outcome.error)

@@ -180,12 +180,13 @@ class _TailAudio(AudioSource):
 def _run_session(
     session: DefaultRecordingSession, timeout: float = 10.0
 ) -> SessionOutcome:
-    """Start and run the session in a thread, wait for it to finish."""
-    t = threading.Thread(target=session.run, daemon=True)
+    """Drive the session to its stop and return the outcome."""
+    outcome: list[SessionOutcome] = []
+    t = threading.Thread(target=lambda: outcome.append(session.run()), daemon=True)
     t.start()
     t.join(timeout=timeout)
     assert not t.is_alive(), f"session did not stop within {timeout}s"
-    return session.stop()
+    return outcome[0]
 
 
 def test_session_starts_and_stops_the_audio_source() -> None:

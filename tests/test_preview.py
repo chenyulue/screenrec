@@ -124,11 +124,12 @@ class _FakePreview(Preview):
 def _run_to_completion(
     session: DefaultRecordingSession, timeout: float = 10.0
 ) -> SessionOutcome:
-    t = threading.Thread(target=session.run, daemon=True)
+    outcome: list[SessionOutcome] = []
+    t = threading.Thread(target=lambda: outcome.append(session.run()), daemon=True)
     t.start()
     t.join(timeout=timeout)
     assert not t.is_alive(), f"session did not stop within {timeout}s"
-    return session.stop()
+    return outcome[0]
 
 
 def test_preview_q_triggers_graceful_stop() -> None:
@@ -150,7 +151,6 @@ def test_no_preview_does_not_touch_display() -> None:
     encoder = _RecordingEncoder()
     session = DefaultRecordingSession(_NeverFails(), encoder, fps=30, duration=0.1)
 
-    session.start()
     outcome = session.run()
 
     assert outcome.status == "graceful"
@@ -240,12 +240,9 @@ def test_session_wires_preview_window_as_capture_exclude() -> None:
     session = DefaultRecordingSession(
         source, _RecordingEncoder(), fps=30, preview=preview
     )
-    session.start()
-    try:
-        assert source._exclude == preview.rect
-    finally:
-        session.request_stop()
-        session.stop()
+    outcome = session.run()
+    assert outcome.status == "graceful"
+    assert source._exclude == preview.rect
 
 
 def test_session_refuses_to_start_when_preview_rect_unavailable() -> None:
@@ -257,7 +254,7 @@ def test_session_refuses_to_start_when_preview_rect_unavailable() -> None:
         _NeverFails(), _RecordingEncoder(), fps=30, preview=preview
     )
     with pytest.raises(RuntimeError, match="preview window could not be located"):
-        session.start()
+        session.run()
 
 
 class _ExcludeCheckSource(WindowSource):

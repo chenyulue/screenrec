@@ -1,6 +1,6 @@
 # screenrec 架构深化说明
 
-本文件记录对 screenrec 代码库所做的四项**模块深化**（deepening）整体变化。四项深化遵循同一脉络：**把浅模块变成深模块**——缩小接口、把复杂性收进接缝（seam）之后，恢复**局部性**（locality，一个概念、一个所有者、一个测面），并让接缝成为**真实接缝**（两种适配器）。
+本文件记录对 screenrec 代码库所做的五项**模块深化**（deepening）整体变化。五项深化遵循同一脉络：**把浅模块变成深模块**——缩小接口、把复杂性收进接缝（seam）之后，恢复**局部性**（locality，一个概念、一个所有者、一个测面），并让接缝成为**真实接缝**（两种适配器）。
 
 词汇遵循 `/codebase-design`：module（模块）、interface（接口）、depth（深度）、seam（接缝）、adapter（适配器）、leverage（杠杆）、locality（局部性）。领域概念沿用 `GLOSSARY.md`。
 
@@ -14,8 +14,9 @@
 | 2 | 编码器音频混流剥离 | `encoder` | `FrameEncoder` 退回纯视频；混流移入 `AudioMuxer` 接缝 | 接口收缩；接缝真实可测（ffmpeg + 空操作两适配器） |
 | 3 | 窗口匹配独立成模块 | `capture` | 窗口匹配从捕获后端剥离到 `window_matching` | 捕获后端与窗口匹配各守一个模块，各测各的 |
 | 4 | Windows 光标捕获加接缝 | `cursor.platform` | `_cursor_windows` → `WinCursor` 注入接缝 | 镜像 `X11Cursor`，位图捕获逻辑脱离真屏可测 |
+| 5 | 会话停止契约收归单所有者 | `session`、`cli` | `run()` 内部停 + `main()` 再调 `stop()` 双入口 → `run()` 唯一驱动 + `request_stop()` 触发接缝 | 停止契约单一所有者；拆除中断韧性，结果保证可测 |
 
-**累计改动**：18 个文件，+1093 / −426（含测试）。**校验**：完整测试 105 passed / 2 skipped；全项目 `ruff check` 通过；本次触及的文件 `ruff format` 全部合规。
+**累计改动**：24 个文件，+1211 / −504（含测试）。**校验**：完整测试 109 passed / 2 skipped；全项目 `ruff check` 通过；本次触及的文件 `ruff format` 全部合规。
 
 ---
 
@@ -40,7 +41,7 @@ capture/__init__.py          →  纯捕获后端边界（WindowSource、捕获�
 capture/window_matching.py   →  窗口匹配（WindowMatch、list_windows/find_window、平台适配器）
 encoder/__init__.py          →  FrameEncoder 纯视频接口（push / finalize / abort）
 encoder/muxer.py             →  AudioMuxer 接缝（FfmpegAudioMuxer + NullAudioMuxer）
-session/__init__.py          →  _drain_audio：音频→编码器排空不变式的唯一所有者
+session/__init__.py          →  _drain_audio：音频→编码器排空不变式的唯一所有者；停止契约单所有者（run() 驱动，request_stop() 触发）
 cursor/platform.py           →  X11Cursor + WinCursor：两侧对称的注入接缝
 ```
 
@@ -119,6 +120,16 @@ cursor/platform.py           →  X11Cursor + WinCursor：两侧对称的注入�
 
 ---
 
+### 候选 5：录制会话停止契约收归单所有者
+**文件**：`src/screenrec/session/__init__.py`、`src/screenrec/cli/main.py`、`tests/test_audio_mic.py`、`tests/test_audio_stub.py`、`tests/test_failure_policy.py`、`tests/test_preview.py`
+**摩擦（before）**：停止契约有两个公开入口——`run()` 内部自行停止并返回结果，而 `cli.main()` 丢弃该返回值，又在 `finally` 中再调一次 `stop()`，进程上报的结果取决于最后一次调用。`start()`/`stop()` 留在公开接口上：对已停止的会话再次 `run()` 会重启录制、而 `stop()` 仍返回陈旧结果；拆除期间的 `KeyboardInterrupt` 落在 `_started=False` 与结果缓存之间时，未 finalize 的文件会被静默报告为 graceful。
+**深化（after）**：
+- `RecordingSession` 公开接口收缩为两个方法：`run()`（唯一驱动：启动 → 等待停止请求 → 停止 → 返回 `SessionOutcome`）与 `request_stop()`（唯一触发接缝）。`start()`/`stop()` 退为 `run()` 内部的私有步骤——停止是被触发的，不是被调用的。
+- `run()` 对已产出结果的会话再次调用抛 `RuntimeError("session is already stopped")`，兑现"会话停止后不可重启"的既有承诺。
+- 拆除具备中断韧性：`_join_threads()` 吸收拆除中的 `KeyboardInterrupt` 重试 join；排空与收尾处的中断经 `_interrupt_as_error` 包装为明确的领域错误（保留 cause 链）走 fail-fast——中断不再静默跳过 finalization，结果保证成立。
+- `cli.main()` 在驱动**之前**安装信号处理（`run()` 自动启动，消除原先 start→handler 的竞态窗口），消费 `run()` 返回的结果，不再二次调用 `stop()`。
+**收益**：locality——停止契约一个所有者、一次计算、一个调用方；leverage——失败策略只经 `run()` 一个测面驱动；接口收缩（4 个公开方法 → 2 个）；会话级测试全部改为经单一入口驱动，行为断言不变；黑盒 CLI 测试与白盒排空测试不动。
+---
 ## 四、贯穿四条深化的共同手法
 
 1. **缩小接口、收拢实现**：每条都把"接口接近实现"的浅模块，变成"接口小、实现深"的深模块（`FrameEncoder` 去掉音频方法、`capture` 去掉窗口匹配函数、`WinCursor` 把密集 ctypes 收进类）。
@@ -132,7 +143,7 @@ cursor/platform.py           →  X11Cursor + WinCursor：两侧对称的注入�
 
 **验证**
 
-- 完整测试套件：**105 passed, 2 skipped**。
+- 完整测试套件：**109 passed, 2 skipped**。
 - 全项目 `ruff check`：**All checks passed**。
 - 本次触及的 18 个文件：`ruff format` **全部合规**。
 
@@ -140,6 +151,7 @@ cursor/platform.py           →  X11Cursor + WinCursor：两侧对称的注入�
 
 ```
 0813a94 重构：Windows 光标捕获抽成 WinCursor 注入接缝，镜像 X11Cursor 可测性
+重构：录制会话停止契约收归单所有者，run() 唯一驱动、request_stop() 触发
 b8b3c5f 重构：窗口匹配从捕获后端剥离到独立模块，捕获模块退回纯捕获边界
 42f62fa 重构：编码器音频混流剥离到 AudioMuxer 接缝，FrameEncoder 退回纯视频接口
 32a1cf3 chore：ruff 格式化音频与编码器相关文件

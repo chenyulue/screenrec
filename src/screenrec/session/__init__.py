@@ -3,6 +3,12 @@
 Owns the recording session lifecycle — start, frame pacing, stop, and the
 failure policy — coordinating the capture and encoder modules without
 owning either of them, and pulling audio from the reserved audio abstraction.
+
+The stop contract has a single owner: ``run()`` drives the session to a
+stop request and returns the ``SessionOutcome``, while every stop trigger
+(Enter, Ctrl-C, SIGTERM, q, the duration timer) funnels into
+``request_stop()``. ``start()`` and ``stop()`` are private steps of the
+drive — stopping is triggered, never invoked.
 """
 
 import queue
@@ -32,17 +38,38 @@ class SessionOutcome:
     error: Exception | None = None
 
 
+def _interrupt_as_error(message: str, interrupt: KeyboardInterrupt) -> RuntimeError:
+    """Wrap a ``KeyboardInterrupt`` into a reportable failure error.
+
+    ``KeyboardInterrupt`` is a ``BaseException``, not an ``Exception``, so
+    the failure policy (which reports ``Exception``) needs it wrapped
+    explicitly. The cause chain is preserved for debugging.
+    """
+    error = RuntimeError(message)
+    error.__cause__ = interrupt
+    return error
+
+
 class RecordingSession(ABC):
-    """The full lifecycle from starting a recording to producing the video file."""
+    """The full lifecycle from starting a recording to producing the video file.
+
+    The public interface is two methods: ``run()`` drives the session to a
+    stop and returns how it ended; ``request_stop()`` is the single trigger
+    seam every stop source funnels through.
+    """
 
     @abstractmethod
-    def start(self) -> None:
-        """Begin the recording session."""
+    def run(self) -> SessionOutcome:
+        """Drive the session to a stop and return how it ended.
+
+        Starts the session when needed, waits for a stop request, stops,
+        and returns the outcome.
+        """
         ...
 
     @abstractmethod
-    def stop(self) -> SessionOutcome:
-        """End the recording session and return how it ended."""
+    def request_stop(self) -> None:
+        """Ask the session to stop; ``run()`` performs the stop."""
         ...
 
 
@@ -85,7 +112,7 @@ class DefaultRecordingSession(RecordingSession):
         self._started = False
         self._outcome: SessionOutcome | None = None
 
-    def start(self) -> None:
+    def _start(self) -> None:
         with self._lock:
             if self._started:
                 raise RuntimeError("session is already started")
@@ -117,26 +144,41 @@ class DefaultRecordingSession(RecordingSession):
         self._stop_event.set()
 
     def run(self) -> SessionOutcome:
-        """Block until stop is requested, then perform the graceful stop.
+        """Drive the session to a stop and return how it ended.
 
-        With a preview, the main thread drives the display loop — OpenCV's
-        GUI functions (imshow/waitKey) must run on the main thread — so it
-        cannot simply wait on the stop signal.
+        The single owner of the stop contract: starts the session when
+        needed, drives it until a stop is requested (Enter, Ctrl-C, SIGTERM,
+        q, or the duration timer), performs the stop, and returns the
+        outcome. A ``KeyboardInterrupt`` during the drive is coalesced
+        into a stop request.
+
+        A session's lifecycle produces one outcome: calling ``run()`` on a
+        session that has already stopped raises.
         """
+        if self._outcome is not None:
+            raise RuntimeError("session is already stopped")
         if not self._started:
-            self.start()
-        if self._preview is not None:
-            self._preview_loop()
-        else:
-            self._stop_event.wait()
-        return self.stop()
+            self._start()
+        try:
+            if self._preview is not None:
+                self._preview_loop()
+            else:
+                self._stop_event.wait()
+        except KeyboardInterrupt:
+            # A raw Ctrl-C with no signal handler installed: coalesce it
+            # into the stop trigger — the stop is still performed and the
+            # outcome still produced.
+            self.request_stop()
+        return self._stop()
 
-    def stop(self) -> SessionOutcome:
-        """Stop the session and return how it ended.
+    def _stop(self) -> SessionOutcome:
+        """Stop the session and return how it ended (called by ``run()``).
 
         Idempotent: the first stop computes the outcome and caches it;
-        later calls return the same one. A session cannot be restarted
-        after it has stopped.
+        later calls return the same one. Teardown is interrupt-resilient:
+        a ``KeyboardInterrupt`` landing during teardown is coalesced into
+        the stop trigger, and the outcome is still computed — an interrupt
+        never silently skips finalization.
         """
         with self._lock:
             if self._outcome is not None:
@@ -148,11 +190,12 @@ class DefaultRecordingSession(RecordingSession):
             self._stop_event.set()
         if self._timer is not None:
             self._timer.cancel()
-        self._capture_thread.join()
-        self._writer_thread.join()
+        self._join_threads()
         if self._preview is not None:
-            self._preview.close()
-        self._audio.stop()
+            with suppress(KeyboardInterrupt):
+                self._preview.close()
+        with suppress(KeyboardInterrupt):
+            self._audio.stop()
         if self._error is not None:
             # Fatal stop: abort the encoding pipeline so the partial output
             # is flushed deterministically, and retain it unfinalized
@@ -162,12 +205,23 @@ class DefaultRecordingSession(RecordingSession):
         else:
             # Drain the audio tail captured before the stop, so the last
             # chunks are muxed into the finalized file.
-            self._drain_audio()
+            try:
+                self._drain_audio()
+            except KeyboardInterrupt as exc:
+                # Interrupted mid-drain: the tail cannot be guaranteed, so
+                # report fatal rather than finalize without it.
+                self._fail(
+                    _interrupt_as_error("audio drain interrupted during stop", exc)
+                )
             # Graceful stop: drain whatever is still queued so the tail of
             # the recording is not lost, then finalize normally.
             while not self._queue.empty():
                 try:
                     self._encoder.push(self._queue.get_nowait())
+                except KeyboardInterrupt as exc:
+                    self._fail(
+                        _interrupt_as_error("tail drain interrupted during stop", exc)
+                    )
                 except Exception as exc:
                     self._fail(exc)
             if self._error is not None:
@@ -178,6 +232,10 @@ class DefaultRecordingSession(RecordingSession):
             else:
                 try:
                     self._encoder.finalize()
+                except KeyboardInterrupt as exc:
+                    self._fail(
+                        _interrupt_as_error("encoding finalization interrupted", exc)
+                    )
                 except Exception as exc:
                     self._fail(exc)
                 outcome = (
@@ -187,6 +245,18 @@ class DefaultRecordingSession(RecordingSession):
                 )
         self._outcome = outcome
         return outcome
+
+    def _join_threads(self) -> None:
+        """Join the capture and writer threads, absorbing interrupts.
+
+        A ``KeyboardInterrupt`` landing during teardown is coalesced into
+        the stop trigger: both loops exit on the stop event, so the join is
+        retried until the threads are gone and teardown still completes.
+        """
+        for thread in (self._capture_thread, self._writer_thread):
+            while thread.is_alive():
+                with suppress(KeyboardInterrupt):
+                    thread.join(timeout=0.2)
 
     def _abort_encoder(self) -> None:
         """Tear down the encoding pipeline on the fatal path. Best-effort

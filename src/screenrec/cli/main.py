@@ -287,19 +287,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     threading.Thread(target=_stop_on_enter, args=(plan.session,), daemon=True).start()
 
-    try:
-        plan.session.start()
-    except (OSError, RuntimeError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-
+    # Stop handlers are installed before the drive: run() auto-starts, so
+    # Ctrl-C / SIGTERM route to a graceful stop from the very first frame.
     _install_stop_signal_handlers(plan.session)
     try:
-        plan.session.run()
-    except KeyboardInterrupt:
-        pass  # Ctrl-C is a graceful stop trigger
-    finally:
-        outcome = plan.session.stop()
+        outcome = plan.session.run()
+    except (OSError, RuntimeError) as exc:
+        # Start-time failures (preview rect, mic) propagate from the drive;
+        # nothing was recorded, so there is no outcome to render.
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
     if outcome.status == "fatal":
         print(f"error: {outcome.error}", file=sys.stderr)

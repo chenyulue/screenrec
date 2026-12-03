@@ -60,12 +60,13 @@ class _CountingAudio(AudioSource):
 def _run_session(
     session: DefaultRecordingSession, timeout: float = 10.0
 ) -> SessionOutcome:
-    """Start and run the session in a thread, wait for it to finish."""
-    t = threading.Thread(target=session.run, daemon=True)
+    """Drive the session to its stop and return the outcome."""
+    outcome: list[SessionOutcome] = []
+    t = threading.Thread(target=lambda: outcome.append(session.run()), daemon=True)
     t.start()
     t.join(timeout=timeout)
     assert not t.is_alive(), f"session did not stop within {timeout}s"
-    return session.stop()
+    return outcome[0]
 
 
 def test_noop_stub_produces_no_audio() -> None:
@@ -105,7 +106,6 @@ def test_session_pulls_audio_samples_during_recording() -> None:
     session = DefaultRecordingSession(
         _NeverFailsSource(), encoder, fps=30, duration=0.1, audio=audio
     )
-    session.start()
     outcome = session.run()
     assert outcome.status == "graceful"
     assert audio.samples_pulled > 0, "session must pull the audio data seam"

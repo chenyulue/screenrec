@@ -3,7 +3,8 @@
 The project is structured as an installable package in src-layout, split by
 responsibility: `capture` (mss wrapper plus the platform-specific WindowSource
 abstraction), `encoder` (ffmpeg raw-frame pipe via imageio-ffmpeg), `session`
-(recording session lifecycle: start, frame pacing, stop, failure policy),
+(recording session lifecycle: a single `run()` drive covering start, frame
+pacing, and stop, plus the failure policy),
 `preview` (the live preview-window display boundary, added in ticket 07), and
 `cli` (argument parsing and the `screenrec` console entry point). A
 single-file script was rejected because the capture→encode producer-consumer
@@ -33,7 +34,8 @@ src/screenrec/
 │   └── muxer.py              #   AudioMuxer seam: FfmpegAudioMuxer (stage-2 mux)
 │                             #   + NullAudioMuxer
 ├── session/                  # recording session lifecycle and failure policy;
-│                             #   owns the audio-drain invariant (_drain_audio)
+│                             #   single stop owner: run() drives, request_stop()
+│                             #   triggers; owns the audio-drain invariant (_drain_audio)
 ├── audio/                    # audio input boundary: AudioSource ABC,
 │                             #   NoopAudioSource + MicAudioSource (PortAudio)
 ├── preview/                  # Preview ABC: OpenCvPreview (namedWindow/imshow),
