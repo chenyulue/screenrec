@@ -1,6 +1,6 @@
 # screenrec 架构深化说明
 
-本文件记录对 screenrec 代码库所做的五项**模块深化**（deepening）整体变化。五项深化遵循同一脉络：**把浅模块变成深模块**——缩小接口、把复杂性收进接缝（seam）之后，恢复**局部性**（locality，一个概念、一个所有者、一个测面），并让接缝成为**真实接缝**（两种适配器）。
+本文件记录对 screenrec 代码库所做的六项**模块深化**（deepening）整体变化。六项深化遵循同一脉络：**把浅模块变成深模块**——缩小接口、把复杂性收进接缝（seam）之后，恢复**局部性**（locality，一个概念、一个所有者、一个测面），并让接缝成为**真实接缝**（两种适配器）。
 
 词汇遵循 `/codebase-design`：module（模块）、interface（接口）、depth（深度）、seam（接缝）、adapter（适配器）、leverage（杠杆）、locality（局部性）。领域概念沿用 `GLOSSARY.md`。
 
@@ -15,8 +15,9 @@
 | 3 | 窗口匹配独立成模块 | `capture` | 窗口匹配从捕获后端剥离到 `window_matching` | 捕获后端与窗口匹配各守一个模块，各测各的 |
 | 4 | Windows 光标捕获加接缝 | `cursor.platform` | `_cursor_windows` → `WinCursor` 注入接缝 | 镜像 `X11Cursor`，位图捕获逻辑脱离真屏可测 |
 | 5 | 会话停止契约收归单所有者 | `session`、`cli` | `run()` 内部停 + `main()` 再调 `stop()` 双入口 → `run()` 唯一驱动 + `request_stop()` 触发接缝 | 停止契约单一所有者；拆除中断韧性，结果保证可测 |
+| 6 | 监控表值对象化 | `capture`、`preview` | 原始 mss 监控 dict 跨接缝泄漏 → `Monitor`/`MonitorTable` 值类型，索引惯例封在接缝后 | 监控几何单一定义；预览放置策略不再依赖库内部数据结构 |
 
-**累计改动**：24 个文件，+1211 / −504（含测试）。**校验**：完整测试 109 passed / 2 skipped；全项目 `ruff check` 通过；本次触及的文件 `ruff format` 全部合规。
+**累计改动**：38 个文件，+1431 / −556（含测试）。**校验**：完整测试 115 passed / 2 skipped；全项目 `ruff check` 通过；本次触及的文件 `ruff format` 全部合规。
 
 ---
 
@@ -37,7 +38,7 @@ cursor/platform.py       →  X11Cursor（有注入接缝）+ _cursor_windows（
 ### 深化后
 
 ```
-capture/__init__.py          →  纯捕获后端边界（WindowSource、捕获源、WindowRect、ensure_dpi_aware）
+capture/__init__.py          →  纯捕获后端边界（WindowSource、捕获源、WindowRect、Monitor/MonitorTable 值类型、ensure_dpi_aware）
 capture/window_matching.py   →  窗口匹配（WindowMatch、list_windows/find_window、平台适配器）
 encoder/__init__.py          →  FrameEncoder 纯视频接口（push / finalize / abort）
 encoder/muxer.py             →  AudioMuxer 接缝（FfmpegAudioMuxer + NullAudioMuxer）
@@ -130,6 +131,17 @@ cursor/platform.py           →  X11Cursor + WinCursor：两侧对称的注入�
 - `cli.main()` 在驱动**之前**安装信号处理（`run()` 自动启动，消除原先 start→handler 的竞态窗口），消费 `run()` 返回的结果，不再二次调用 `stop()`。
 **收益**：locality——停止契约一个所有者、一次计算、一个调用方；leverage——失败策略只经 `run()` 一个测面驱动；接口收缩（4 个公开方法 → 2 个）；会话级测试全部改为经单一入口驱动，行为断言不变；黑盒 CLI 测试与白盒排空测试不动。
 ---
+### 候选 6：监控表值对象化，mss 数据结构封在捕获接缝后
+**文件**：`src/screenrec/capture/__init__.py`、`src/screenrec/preview/__init__.py`、`tests/test_preview.py`、`tests/test_region_window.py` 及各会话测试的假体
+**摩擦（before）**：`WindowSource.monitors()` 返回原始 mss 监控 dict（`list[dict]`），监控几何没有名字、没有所有者，形状是捕获库的意外。`preview` 的放置策略直接按 dict 键取值，还得用 `monitors[1:]` 跳过 mss 的 0 号虚拟全屏项——库的索引惯例泄漏进了预览放置逻辑。
+**深化（after）**：
+- 新增值类型 `Monitor`（冻结数据类：`left/top/width/height`）与 `MonitorTable`（`all_screen` + `monitors` 元组），定义在捕获边界（`capture/__init__.py`，与 `WindowRect` 并列）。
+- 纯函数 `_monitor_table(raw)` 在 `_MssFrameSource` 初始化时把 mss dict 解析为 `MonitorTable` 一次并缓存；`WindowSource.monitors()` 接口签名改为返回 `MonitorTable`。**索引 0 惯例被封在接缝后**：`all_screen` 是虚拟全屏项，`monitors` 只含真实显示器。
+- 反向转换收敛在 grab 边界：`_grab_dict(monitor)` 把 `Monitor` 渲染回 mss grab dict，是唯一把值还原成库原始形状的地方。`FullscreenSource` 内部只持有一个 `Monitor` 值（不再存 dict），范围校验与 `capture_rect()` 都用值；`RegionSource` 的边界校验改用 `table.all_screen`。
+- `preview.resolve_placement(capture_rect, monitors: MonitorTable)` 遍历 `monitors.monitors`，`monitors[1:]` 跳过逻辑删除；`_monitor_overlaps(monitor: Monitor, rect)` 按值取字段。`cli.assemble` 调用点不变。
+- `GLOSSARY.md` 新增术语 **Monitor**（显示器）与 **Monitor table**（显示器表）。
+**收益**：locality——监控几何一处定义、一种表示；leverage——预览放置与未来任何消费者不再依赖 mss 的 dict 形状与索引惯例；转换本身（解析、grab 反向渲染）成为可脱离真屏测的聚焦测面；模拟 mss 的假体保持 dict 形状、模拟 WindowSource 的假体返回值类型，两层测试各测接缝的一侧。
+---
 ## 四、贯穿四条深化的共同手法
 
 1. **缩小接口、收拢实现**：每条都把"接口接近实现"的浅模块，变成"接口小、实现深"的深模块（`FrameEncoder` 去掉音频方法、`capture` 去掉窗口匹配函数、`WinCursor` 把密集 ctypes 收进类）。
@@ -143,15 +155,16 @@ cursor/platform.py           →  X11Cursor + WinCursor：两侧对称的注入�
 
 **验证**
 
-- 完整测试套件：**109 passed, 2 skipped**。
+- 完整测试套件：**115 passed, 2 skipped**。
 - 全项目 `ruff check`：**All checks passed**。
-- 本次触及的 18 个文件：`ruff format` **全部合规**。
+- 本次触及的 12 个文件（含新增 `test_monitors.py`）：`ruff format` **全部合规**。
 
 **提交历史**
 
 ```
 0813a94 重构：Windows 光标捕获抽成 WinCursor 注入接缝，镜像 X11Cursor 可测性
-重构：录制会话停止契约收归单所有者，run() 唯一驱动、request_stop() 触发
+dmuba 重构：录制会话停止契约收归单所有者，run() 唯一驱动、request_stop() 触发
+重构：监控表值对象化，Monitor/MonitorTable 封住捕获接缝，预览放置改吃值类型
 b8b3c5f 重构：窗口匹配从捕获后端剥离到独立模块，捕获模块退回纯捕获边界
 42f62fa 重构：编码器音频混流剥离到 AudioMuxer 接缝，FrameEncoder 退回纯视频接口
 32a1cf3 chore：ruff 格式化音频与编码器相关文件
@@ -160,5 +173,5 @@ b8b3c5f 重构：窗口匹配从捕获后端剥离到独立模块，捕获模块
 
 **遗留（非本次深化引入）**
 
-- `tests/open_window.py`、`tests/test_cursor.py`、`tests/test_preview.py` 三个文件存在**既有的格式债务**（`ruff format --check` 会重排它们）。它们不在四条深化触及的范围内，属独立问题，可另行清理。
-- 领域模型未新增术语：四条深化均为模块内部/接缝层面的重构，未引入新的领域概念，`GLOSSARY.md` 无需变更。
+- 格式债务已清：`tests/open_window.py`、`tests/test_cursor.py` 的债务由 commit `2a9a725` 清理；`tests/test_preview.py` 的债务在本次深化编辑过程中由工具重排与 `ruff format` 一并清理，全项目 `ruff format --check` 通过。
+- 领域模型：候选 1–5 均为模块内部/接缝层面的重构，未引入新的领域概念；候选 6 引入 **Monitor**（显示器）与 **Monitor table**（显示器表）两个术语，已补入 `GLOSSARY.md`。

@@ -21,7 +21,8 @@ module, and every seam is real (two adapters or an injection point):
 src/screenrec/
 ├── capture/                  # capture backend boundary (pure capture)
 │   ├── __init__.py           #   WindowSource ABC, FullscreenSource,
-│   │                         #   RegionSource, WindowRect, _erase_excluded_window
+│   │                         #   RegionSource, WindowRect, Monitor value type,
+│   │                         #   MonitorTable, _monitor_table, _erase_excluded_window
 │   ├── window_matching.py    #   window matching, split out from the backend:
 │   │                         #   WindowMatch, list_windows/find_window, wmctrl parsing
 │   └── cursor/               #   cursor capture + highlight annotation

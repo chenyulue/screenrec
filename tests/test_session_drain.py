@@ -14,9 +14,14 @@ no platform. Three invariants are asserted directly:
 from pathlib import Path
 
 from screenrec.audio import AudioSource
-from screenrec.capture import WindowRect, WindowSource
+from screenrec.capture import Monitor, MonitorTable, WindowRect, WindowSource
 from screenrec.encoder import AudioMuxer, NoopFrameEncoder
 from screenrec.session import DefaultRecordingSession
+
+_ONE_MONITOR_TABLE = MonitorTable(
+    all_screen=Monitor(0, 0, 1920, 1080),
+    monitors=(Monitor(0, 0, 1920, 1080),),
+)
 
 
 class _ChunkAudioSource(AudioSource):
@@ -65,8 +70,8 @@ class _DummySource(WindowSource):
     def capture_rect(self) -> WindowRect:
         return WindowRect(0, 0, 4, 4)
 
-    def monitors(self) -> list[dict]:
-        return []
+    def monitors(self) -> MonitorTable:
+        return _ONE_MONITOR_TABLE
 
 
 def _session(audio: AudioSource, muxer: AudioMuxer) -> DefaultRecordingSession:

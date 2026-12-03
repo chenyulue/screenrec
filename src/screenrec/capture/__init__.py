@@ -40,6 +40,52 @@ class WindowRect:
     height: int
 
 
+@dataclass(frozen=True)
+class Monitor:
+    """A rectangular display area on the virtual screen (GLOSSARY: monitor).
+
+    A value object parsed once from the capture backend's monitor table, so
+    that no consumer of the capture boundary sees the backend's raw dict
+    shape.
+    """
+
+    left: int
+    top: int
+    width: int
+    height: int
+
+
+@dataclass(frozen=True)
+class MonitorTable:
+    """The virtual screen's monitor layout (GLOSSARY: monitor table).
+
+    ``all_screen`` is the virtual full-screen dummy entry; ``monitors`` holds
+    the real displays. The backend's index-0 convention is absorbed here,
+    behind the capture boundary.
+    """
+
+    all_screen: Monitor
+    monitors: tuple[Monitor, ...]
+
+
+def _monitor_table(raw: list[dict]) -> MonitorTable:
+    """Parse mss monitor dicts into a ``MonitorTable`` (pure, testable).
+
+    Index 0 of the mss monitor list is the virtual full-screen dummy entry;
+    the rest are the real displays, in enumeration order.
+    """
+    if not raw:
+        raise ValueError("capture backend reported no monitors")
+    return MonitorTable(
+        all_screen=Monitor(
+            raw[0]["left"], raw[0]["top"], raw[0]["width"], raw[0]["height"]
+        ),
+        monitors=tuple(
+            Monitor(m["left"], m["top"], m["width"], m["height"]) for m in raw[1:]
+        ),
+    )
+
+
 class WindowSource(ABC):
     """A source of raw screen frames for the recording pipeline."""
 
@@ -74,8 +120,8 @@ class WindowSource(ABC):
         ...
 
     @abstractmethod
-    def monitors(self) -> list[dict]:
-        """The virtual screen's monitor table (mss monitor dicts)."""
+    def monitors(self) -> MonitorTable:
+        """The virtual screen's monitor table."""
         ...
 
 
@@ -93,9 +139,23 @@ class _MssFrameSource(WindowSource):
     def __init__(self, cursor_highlight: bool, *, sct: MSS | None = None) -> None:
         # Injected mss backend (tests supply a fake); opened for real by default.
         self._sct = sct if sct is not None else _open_mss(cursor_highlight)
+        # Monitor geometry parsed once, at the capture boundary: the raw mss
+        # dicts never leave this module.
+        self._table = _monitor_table(self._sct.monitors)
 
-    def monitors(self) -> list[dict]:
-        return self._sct.monitors
+    def monitors(self) -> MonitorTable:
+        return self._table
+
+    def _grab_dict(self, monitor: Monitor) -> dict:
+        """Convert a ``Monitor`` value back to the mss grab dict at the grab
+        edge — the only place a Monitor is rendered into the backend's raw
+        shape."""
+        return {
+            "left": monitor.left,
+            "top": monitor.top,
+            "width": monitor.width,
+            "height": monitor.height,
+        }
 
     def prepare_frame(self, shot: ScreenShot) -> bytes:
         """Annotate the reused mss buffer in place, erase the excluded
@@ -153,31 +213,30 @@ class FullscreenSource(_MssFrameSource):
         sct: MSS | None = None,
     ) -> None:
         super().__init__(cursor_highlight, sct=sct)
-        monitors = self._sct.monitors
-        # mss reserves index 0 for the virtual full-screen dummy entry.
-        if not 1 <= monitor < len(monitors):
+        table = self._table
+        # The table hides the backend's index-0 virtual dummy: real displays
+        # are table.monitors, numbered from 1.
+        if not 1 <= monitor <= len(table.monitors):
             raise ValueError(
-                f"monitor {monitor} is out of range: 1..{len(monitors) - 1}"
+                f"monitor {monitor} is out of range: 1..{len(table.monitors)}"
             )
-        self._monitor = monitors[monitor]
+        self._monitor = table.monitors[monitor - 1]
         self._annotator = CursorAnnotator(
-            self._monitor["width"],
-            self._monitor["height"],
+            self._monitor.width,
+            self._monitor.height,
             current_cursor,
-            left=self._monitor["left"],
-            top=self._monitor["top"],
+            left=self._monitor.left,
+            top=self._monitor.top,
             enabled=cursor_highlight,
         )
 
     def grab(self) -> bytes:
-        return self.prepare_frame(self._sct.grab(self._monitor))
+        return self.prepare_frame(self._sct.grab(self._grab_dict(self._monitor)))
 
     def capture_rect(self) -> WindowRect:
         """The recorded monitor's rect on the virtual screen."""
         monitor = self._monitor
-        return WindowRect(
-            monitor["left"], monitor["top"], monitor["width"], monitor["height"]
-        )
+        return WindowRect(monitor.left, monitor.top, monitor.width, monitor.height)
 
 
 class RegionSource(_MssFrameSource):
@@ -196,12 +255,12 @@ class RegionSource(_MssFrameSource):
                 f"invalid region {rect.left},{rect.top},{rect.width},{rect.height}: "
                 "width and height must be positive"
             )
-        virtual = self._sct.monitors[0]
+        virtual = self._table.all_screen
         if (
-            rect.left < virtual["left"]
-            or rect.top < virtual["top"]
-            or rect.left + rect.width > virtual["left"] + virtual["width"]
-            or rect.top + rect.height > virtual["top"] + virtual["height"]
+            rect.left < virtual.left
+            or rect.top < virtual.top
+            or rect.left + rect.width > virtual.left + virtual.width
+            or rect.top + rect.height > virtual.top + virtual.height
         ):
             raise ValueError(
                 f"invalid region {rect.left},{rect.top},{rect.width},{rect.height}: "

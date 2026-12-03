@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from screenrec.audio import AudioFormat, AudioSource, MicAudioSource
-from screenrec.capture import WindowRect, WindowSource
+from screenrec.capture import Monitor, MonitorTable, WindowRect, WindowSource
 from screenrec.encoder import (
     AudioMuxer,
     FfmpegAudioMuxer,
@@ -21,6 +21,11 @@ from screenrec.encoder import (
     FrameEncoder,
 )
 from screenrec.session import DefaultRecordingSession, SessionOutcome
+
+_ONE_MONITOR_TABLE = MonitorTable(
+    all_screen=Monitor(0, 0, 1920, 1080),
+    monitors=(Monitor(0, 0, 1920, 1080),),
+)
 
 AUDIO_FORMAT = AudioFormat(8000, 1)  # small rate keeps test chunks tiny
 
@@ -34,8 +39,8 @@ class _NeverFailsSource(WindowSource):
     def capture_rect(self) -> WindowRect:
         return WindowRect(0, 0, 4, 4)
 
-    def monitors(self) -> list[dict]:
-        return []
+    def monitors(self) -> MonitorTable:
+        return _ONE_MONITOR_TABLE
 
 
 class _RecordingEncoder(FrameEncoder):

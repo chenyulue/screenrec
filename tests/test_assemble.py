@@ -13,11 +13,16 @@ from typing import cast
 import pytest
 
 from screenrec.audio import AudioFormat
-from screenrec.capture import WindowRect
+from screenrec.capture import Monitor, MonitorTable, WindowRect
 from screenrec.capture.window_matching import WindowMatch
 from screenrec.cli.main import _install_stop_signal_handlers, assemble, build_parser
 from screenrec.encoder import FfmpegAudioMuxer, NullAudioMuxer
 from screenrec.session import DefaultRecordingSession
+
+_ONE_MONITOR_TABLE = MonitorTable(
+    all_screen=Monitor(0, 0, 1920, 1080),
+    monitors=(Monitor(0, 0, 1920, 1080),),
+)
 
 
 class _FakeSource:
@@ -31,7 +36,7 @@ class _FakeSource:
         return WindowRect(0, 0, 100, 100)
 
     def monitors(self):
-        return []
+        return _ONE_MONITOR_TABLE
 
 
 class _FakeFullscreenSource(_FakeSource):

@@ -8,6 +8,14 @@ Cross-platform screen recording software: Python + mss, CLI form, developed on W
 The system component that manages screen output and the windowing environment. The Linux target for this project is X11; the capture stack does not support Wayland.
 _Avoid_: display system, window system
 
+**Monitor**:
+A rectangular display area on the virtual screen. A value object parsed from the capture backend's monitor table at the capture boundary; consumers of monitor geometry use the value, not the backend's raw data structure.
+_Avoid_: display, screen
+
+**Monitor table**:
+The monitor layout of the virtual screen: one virtual full-screen entry plus the real monitors. Absorbs the capture backend's index-0 convention and gives the preview-window placement policy and other consumers one value representation.
+_Avoid_: monitor list, screen list
+
 **Capture backend**:
 The underlying OS interface a capture library uses to read screen pixels. On Linux this project relies on the X11 backend.
 _Avoid_: capture driver, screen grabber

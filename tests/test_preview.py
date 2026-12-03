@@ -23,6 +23,8 @@ import pytest
 from mss.base import MSS
 
 from screenrec.capture import (
+    Monitor,
+    MonitorTable,
     RegionSource,
     WindowRect,
     WindowSource,
@@ -67,8 +69,8 @@ class _NeverFails(WindowSource):
     def capture_rect(self) -> WindowRect:
         return WindowRect(0, 0, 4, 4)
 
-    def monitors(self) -> list[dict]:
-        return []
+    def monitors(self) -> MonitorTable:
+        return _ONE_MONITOR_TABLE
 
 
 class _RecordingEncoder(FrameEncoder):
@@ -182,6 +184,23 @@ class _FakeShot:
 
 # mss-style monitor tables: index 0 is the virtual screen, the rest are
 # physical monitors.
+# Value-typed monitor tables for the placement policy: the backend's
+# index-0 virtual entry is absorbed into all_screen.
+_SINGLE_MONITOR_TABLE = MonitorTable(
+    all_screen=Monitor(0, 0, 1920, 1080),
+    monitors=(),
+)
+_TWO_MONITOR_TABLE = MonitorTable(
+    all_screen=Monitor(0, 0, 3840, 1080),
+    monitors=(
+        Monitor(0, 0, 1920, 1080),
+        Monitor(1920, 0, 1920, 1080),
+    ),
+)
+_ONE_MONITOR_TABLE = MonitorTable(
+    all_screen=Monitor(0, 0, 1920, 1080),
+    monitors=(Monitor(0, 0, 1920, 1080),),
+)
 _SINGLE_MONITOR = [
     {"left": 0, "top": 0, "width": 1920, "height": 1080},
 ]
@@ -270,8 +289,8 @@ class _ExcludeCheckSource(WindowSource):
     def capture_rect(self) -> WindowRect:
         return WindowRect(0, 0, 4, 4)
 
-    def monitors(self) -> list[dict]:
-        return []
+    def monitors(self) -> MonitorTable:
+        return _ONE_MONITOR_TABLE
 
 
 def test_exclude_is_set_before_the_first_captured_frame() -> None:
@@ -302,8 +321,8 @@ class _RecordingExcludeSource(WindowSource):
     def capture_rect(self) -> WindowRect:
         return WindowRect(0, 0, 4, 4)
 
-    def monitors(self) -> list[dict]:
-        return []
+    def monitors(self) -> MonitorTable:
+        return _ONE_MONITOR_TABLE
 
 
 class _MovingPreview(Preview):
@@ -357,7 +376,7 @@ def test_preview_exclude_follows_window_when_dragged() -> None:
 def test_fullscreen_capture_places_preview_on_spare_monitor() -> None:
     """Fullscreen capture places the preview on a monitor it does not touch."""
     capture_rect = WindowRect(0, 0, 1920, 1080)
-    assert resolve_placement(capture_rect, _TWO_MONITORS) == (
+    assert resolve_placement(capture_rect, _TWO_MONITOR_TABLE) == (
         1920 + PREVIEW_MARGIN,
         PREVIEW_MARGIN,
     )
@@ -365,12 +384,14 @@ def test_fullscreen_capture_places_preview_on_spare_monitor() -> None:
 
 def test_no_spare_monitor_leaves_preview_without_position() -> None:
     """A single monitor leaves the preview on the captured screen."""
-    assert resolve_placement(WindowRect(0, 0, 1920, 1080), _SINGLE_MONITOR) is None
+    assert (
+        resolve_placement(WindowRect(0, 0, 1920, 1080), _SINGLE_MONITOR_TABLE) is None
+    )
 
 
 def test_region_capture_places_preview_on_untouched_monitor() -> None:
     """Region capture places the preview on a monitor the region does not touch."""
-    assert resolve_placement(WindowRect(0, 0, 32, 24), _TWO_MONITORS) == (
+    assert resolve_placement(WindowRect(0, 0, 32, 24), _TWO_MONITOR_TABLE) == (
         1920 + PREVIEW_MARGIN,
         PREVIEW_MARGIN,
     )
@@ -378,10 +399,10 @@ def test_region_capture_places_preview_on_untouched_monitor() -> None:
 
 def test_capture_touching_every_monitor_has_no_placement() -> None:
     """A capture touching every monitor leaves the preview on the captured screen."""
-    monitors = [
-        {"left": 0, "top": 0, "width": 1920, "height": 1080},
-        {"left": -10, "top": -10, "width": 1920, "height": 1080},
-    ]
+    monitors = MonitorTable(
+        all_screen=Monitor(0, 0, 1920, 1080),
+        monitors=(Monitor(-10, -10, 1920, 1080),),
+    )
     assert resolve_placement(WindowRect(0, 0, 32, 24), monitors) is None
 
 

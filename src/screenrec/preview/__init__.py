@@ -12,35 +12,35 @@ from contextlib import suppress
 import cv2
 import numpy as np
 
-from screenrec.capture import WindowRect
+from screenrec.capture import Monitor, MonitorTable, WindowRect
 
 # Inset from a monitor's edge when placing the preview window on it.
 PREVIEW_MARGIN = 20
 
 
-def _monitor_overlaps(monitor: dict, rect: WindowRect) -> bool:
+def _monitor_overlaps(monitor: Monitor, rect: WindowRect) -> bool:
     """Whether a monitor's rect intersects the captured rect."""
     return not (
-        monitor["left"] + monitor["width"] <= rect.left
-        or rect.left + rect.width <= monitor["left"]
-        or monitor["top"] + monitor["height"] <= rect.top
-        or rect.top + rect.height <= monitor["top"]
+        monitor.left + monitor.width <= rect.left
+        or rect.left + rect.width <= monitor.left
+        or monitor.top + monitor.height <= rect.top
+        or rect.top + rect.height <= monitor.top
     )
 
 
 def resolve_placement(
-    capture_rect: WindowRect, monitors: list[dict]
+    capture_rect: WindowRect, monitors: MonitorTable
 ) -> tuple[int, int] | None:
     """Top-left of the first monitor the capture does not touch, or None.
 
     Layout policy for the preview window lives in the preview module; the
     capture backend only supplies the captured rect and the monitor table.
     """
-    for candidate in monitors[1:]:  # index 0 is mss's virtual full-screen dummy
+    for candidate in monitors.monitors:
         if not _monitor_overlaps(candidate, capture_rect):
             return (
-                candidate["left"] + PREVIEW_MARGIN,
-                candidate["top"] + PREVIEW_MARGIN,
+                candidate.left + PREVIEW_MARGIN,
+                candidate.top + PREVIEW_MARGIN,
             )
     return None
 
