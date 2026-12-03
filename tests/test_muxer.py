@@ -24,8 +24,8 @@ from screenrec.encoder import (
     FfmpegAudioMuxer,
     FfmpegFrameEncoder,
     NullAudioMuxer,
-    _child_isolation_kwargs,
 )
+from screenrec.encoder.ffmpeg import child_isolation_kwargs
 
 AUDIO_FORMAT = AudioFormat(8000, 1)
 
@@ -125,7 +125,7 @@ def test_child_isolation_kwargs_shields_ffmpeg_from_ctrl_c() -> None:
     Without isolation Ctrl+C reaches ffmpeg (same process group), rupturing
     the encoding pipe and turning a graceful stop into a fatal one.
     """
-    kwargs = _child_isolation_kwargs()
+    kwargs = child_isolation_kwargs()
     if sys.platform == "win32":
         assert kwargs == {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
     else:

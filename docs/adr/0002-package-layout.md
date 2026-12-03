@@ -32,8 +32,10 @@ src/screenrec/
 ├── encoder/                  # encoding pipeline boundary
 │   ├── __init__.py           #   FrameEncoder ABC (pure video: push/finalize/abort),
 │   │                         #   FfmpegFrameEncoder (stage-1 raw-frame pipe), NoopFrameEncoder
-│   └── muxer.py              #   AudioMuxer seam: FfmpegAudioMuxer (stage-2 mux)
-│                             #   + NullAudioMuxer
+│   ├── muxer.py              #   AudioMuxer seam: FfmpegAudioMuxer (stage-2 mux)
+│   │                         #   + NullAudioMuxer
+│   └── ffmpeg.py             #   shared ffmpeg seam: EncoderError,
+│                             #   child_isolation_kwargs, get_ffmpeg_exe
 ├── session/                  # recording session lifecycle and failure policy;
 │                             #   single stop owner: run() drives, request_stop()
 │                             #   triggers; owns the audio-drain invariant (_drain_audio)
@@ -46,7 +48,7 @@ src/screenrec/
 
 Directional dependencies: `cli` assembles everything; `session` depends on
 `capture`, `encoder`, `audio`, `preview`; `encoder.muxer` depends on
-`encoder` (for `EncoderError`) and `audio`; `capture.window_matching` depends
+`audio` and the shared ffmpeg seam `encoder.ffmpeg` (error type, child-process isolation, binary resolution); `capture.window_matching` depends
 on `capture` (for `WindowRect`) — no cycles.
 
 **Status**: accepted (amended for the final module map after the

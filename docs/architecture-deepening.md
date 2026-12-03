@@ -16,8 +16,9 @@
 | 4 | Windows 光标捕获加接缝 | `cursor.platform` | `_cursor_windows` → `WinCursor` 注入接缝 | 镜像 `X11Cursor`，位图捕获逻辑脱离真屏可测 |
 | 5 | 会话停止契约收归单所有者 | `session`、`cli` | `run()` 内部停 + `main()` 再调 `stop()` 双入口 → `run()` 唯一驱动 + `request_stop()` 触发接缝 | 停止契约单一所有者；拆除中断韧性，结果保证可测 |
 | 6 | 监控表值对象化 | `capture`、`preview` | 原始 mss 监控 dict 跨接缝泄漏 → `Monitor`/`MonitorTable` 值类型，索引惯例封在接缝后 | 监控几何单一定义；预览放置策略不再依赖库内部数据结构 |
+| 7 | 解开 encoder↔muxer 纠缠 | `encoder` | 私有导入 + noqa 顺序技巧维系双向环 → 共享接缝 `encoder.ffmpeg`（错误类型/进程隔离/二进制解析） | 共享词汇单一所有者；muxer 独立可导入；环消除 |
 
-**累计改动**：38 个文件，+1431 / −556（含测试）。**校验**：完整测试 115 passed / 2 skipped；全项目 `ruff check` 通过；本次触及的文件 `ruff format` 全部合规。
+**累计改动**：45 个文件，+1542 / −590（含测试）。**校验**：完整测试 119 passed / 2 skipped；全项目 `ruff check` 通过；本次触及的文件 `ruff format` 全部合规。
 
 ---
 
@@ -142,6 +143,16 @@ cursor/platform.py           →  X11Cursor + WinCursor：两侧对称的注入�
 - `GLOSSARY.md` 新增术语 **Monitor**（显示器）与 **Monitor table**（显示器表）。
 **收益**：locality——监控几何一处定义、一种表示；leverage——预览放置与未来任何消费者不再依赖 mss 的 dict 形状与索引惯例；转换本身（解析、grab 反向渲染）成为可脱离真屏测的聚焦测面；模拟 mss 的假体保持 dict 形状、模拟 WindowSource 的假体返回值类型，两层测试各测接缝的一侧。
 ---
+### 候选 7：解开 encoder ↔ muxer 纠缠，共享 ffmpeg 词汇收归单一所有者
+**文件**：`src/screenrec/encoder/ffmpeg.py`（新）、`src/screenrec/encoder/__init__.py`、`src/screenrec/encoder/muxer.py`、`tests/test_muxer.py`、`tests/test_ffmpeg_seam.py`（新）
+**摩擦（before）**：编码管线两段（stage-1 帧编码、stage-2 音频混流）共用的 ffmpeg 词汇没有自己的家——`EncoderError` 定义在 encoder，muxer 反过来导入它；`_child_isolation_kwargs` 是 encoder 的私有函数，却跨接缝被 muxer 使用；encoder 为了组合 muxer 不得不在定义 `EncoderError` 之后延迟导入并挂上 `# noqa: E402`。双向依赖靠导入顺序维系，私有符号跨接缝。
+**深化（after）**：
+- 新共享接缝 `encoder/ffmpeg.py`，作为 ffmpeg 调用词汇的**唯一所有者**：`EncoderError`（管线错误类型）、`child_isolation_kwargs()`（子进程隔离策略，去掉下划线成为公开词汇）、`get_ffmpeg_exe()`（二进制解析，从 imageio_ffmpeg 的两处直接导入收敛到一处）。
+- `encoder/__init__.py` 删除本地定义，改为从共享接缝导入并**再导出**（`__all__` 不变，`from screenrec.encoder import EncoderError` 对全部既有调用点稳定）；muxer 导入回到模块顶部的常规导入，`# noqa: E402` 顺序技巧删除。
+- `encoder/muxer.py` 改为从 `screenrec.encoder.ffmpeg` 导入——**不再依赖 `screenrec.encoder` 模块本身**，可独立导入。
+- ADR-0002 依赖方向修订：`encoder.muxer` 依赖 `audio` 与共享接缝 `encoder.ffmpeg`，不再依赖 `encoder`；模块地图补充 `ffmpeg.py`。
+**收益**：locality——错误类型、隔离策略、二进制解析一处定义、一种导入面；leverage——两段管线共享同一份词汇，muxer 独立可测；环消除后导入顺序不再约束模块组织；`test_ffmpeg_seam.py` 钉住共享词汇（错误类型同一性、两平台隔离分支、二进制解析）。
+---
 ## 四、贯穿四条深化的共同手法
 
 1. **缩小接口、收拢实现**：每条都把"接口接近实现"的浅模块，变成"接口小、实现深"的深模块（`FrameEncoder` 去掉音频方法、`capture` 去掉窗口匹配函数、`WinCursor` 把密集 ctypes 收进类）。
@@ -155,16 +166,17 @@ cursor/platform.py           →  X11Cursor + WinCursor：两侧对称的注入�
 
 **验证**
 
-- 完整测试套件：**115 passed, 2 skipped**。
+- 完整测试套件：**119 passed, 2 skipped**。
 - 全项目 `ruff check`：**All checks passed**。
-- 本次触及的 12 个文件（含新增 `test_monitors.py`）：`ruff format` **全部合规**。
+- 本次触及的 7 个文件（含新增 `encoder/ffmpeg.py`、`test_ffmpeg_seam.py`）：`ruff format` **全部合规**。
 
 **提交历史**
 
 ```
 0813a94 重构：Windows 光标捕获抽成 WinCursor 注入接缝，镜像 X11Cursor 可测性
 dmuba 重构：录制会话停止契约收归单所有者，run() 唯一驱动、request_stop() 触发
-重构：监控表值对象化，Monitor/MonitorTable 封住捕获接缝，预览放置改吃值类型
+ttium 重构：监控表值对象化，Monitor/MonitorTable 封住捕获接缝，预览放置改吃值类型
+重构：解开 encoder↔muxer 纠缠，共享 ffmpeg 词汇收归 encoder.ffmpeg 单一所有者
 b8b3c5f 重构：窗口匹配从捕获后端剥离到独立模块，捕获模块退回纯捕获边界
 42f62fa 重构：编码器音频混流剥离到 AudioMuxer 接缝，FrameEncoder 退回纯视频接口
 32a1cf3 chore：ruff 格式化音频与编码器相关文件
