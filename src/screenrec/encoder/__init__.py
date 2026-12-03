@@ -3,7 +3,8 @@
 Owns the encoding pipeline that compresses raw frames captured by the
 capture module into a video file, via an ffmpeg raw-frame pipe.
 
-The audio half of the pipeline lives behind the ``AudioMuxer`` seam in
+The audio half of the pipeline lives behind the ``AudioSink``/``MuxStep``
+role interfaces in
 ``encoder.muxer``: stage 1 encodes video into a temporary intermediate file,
 and the muxer appends audio chunks to a raw s16le file and runs a second
 ffmpeg pass to mux them into the output (``-c:v copy``). The split keeps the
@@ -27,8 +28,9 @@ from screenrec.encoder.ffmpeg import (
     get_ffmpeg_exe,
 )
 from screenrec.encoder.muxer import (
-    AudioMuxer,
+    AudioSink,
     FfmpegAudioMuxer,
+    MuxStep,
     NullAudioMuxer,
 )
 
@@ -37,7 +39,8 @@ __all__ = [
     "FrameEncoder",
     "FfmpegFrameEncoder",
     "NoopFrameEncoder",
-    "AudioMuxer",
+    "AudioSink",
+    "MuxStep",
     "FfmpegAudioMuxer",
     "NullAudioMuxer",
 ]
@@ -83,7 +86,7 @@ class FfmpegFrameEncoder(FrameEncoder):
         height: int,
         fps: int,
         output: str,
-        muxer: AudioMuxer,
+        muxer: MuxStep,
     ) -> None:
         self._output = output
         self._muxer = muxer

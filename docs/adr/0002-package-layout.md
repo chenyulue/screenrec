@@ -32,8 +32,8 @@ src/screenrec/
 ├── encoder/                  # encoding pipeline boundary
 │   ├── __init__.py           #   FrameEncoder ABC (pure video: push/finalize/abort),
 │   │                         #   FfmpegFrameEncoder (stage-1 raw-frame pipe), NoopFrameEncoder
-│   ├── muxer.py              #   AudioMuxer seam: FfmpegAudioMuxer (stage-2 mux)
-│   │                         #   + NullAudioMuxer
+│   ├── muxer.py              #   AudioSink/MuxStep role seams: FfmpegAudioMuxer
+│   │                         #   (stage-2 mux) + NullAudioMuxer
 │   └── ffmpeg.py             #   shared ffmpeg seam: EncoderError,
 │                             #   child_isolation_kwargs, get_ffmpeg_exe
 ├── session/                  # recording session lifecycle and failure policy;

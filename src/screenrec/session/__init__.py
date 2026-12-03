@@ -22,7 +22,7 @@ from typing import Literal
 
 from screenrec.audio import AudioSource, NoopAudioSource
 from screenrec.capture import WindowRect, WindowSource
-from screenrec.encoder import AudioMuxer, FrameEncoder, NullAudioMuxer
+from screenrec.encoder import AudioSink, FrameEncoder, NullAudioMuxer
 from screenrec.preview import Preview
 
 
@@ -152,7 +152,7 @@ class DefaultRecordingSession(RecordingSession):
         duration: float | None = None,
         audio: AudioSource | None = None,
         preview: Preview | None = None,
-        muxer: AudioMuxer | None = None,
+        muxer: AudioSink | None = None,
     ) -> None:
         self._source = source
         self._encoder = encoder

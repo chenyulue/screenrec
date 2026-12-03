@@ -1,4 +1,4 @@
-"""Focused tests for the AudioMuxer seam (candidate-2 deepening).
+"""Focused tests for the AudioSink/MuxStep seam (candidate-2 deepening).
 
 The seam under test is ``encoder.muxer``: the audio-muxing boundary that the
 frame-encoding module composes. No real audio source is needed; the ffmpeg
@@ -20,9 +20,10 @@ import pytest
 
 from screenrec.audio import AudioFormat
 from screenrec.encoder import (
-    AudioMuxer,
+    AudioSink,
     FfmpegAudioMuxer,
     FfmpegFrameEncoder,
+    MuxStep,
     NullAudioMuxer,
 )
 from screenrec.encoder.ffmpeg import child_isolation_kwargs
@@ -34,7 +35,7 @@ needs_ffmpeg = pytest.mark.skipif(
 )
 
 
-class _FakeMuxer(AudioMuxer):
+class _FakeMuxer(AudioSink, MuxStep):
     """Records the mux decision; ``used`` controls the encoder's finalize branch."""
 
     def __init__(self, used: bool = False) -> None:
@@ -130,3 +131,11 @@ def test_child_isolation_kwargs_shields_ffmpeg_from_ctrl_c() -> None:
         assert kwargs == {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
     else:
         assert kwargs == {"start_new_session": True}
+
+
+def test_adapters_satisfy_both_role_interfaces() -> None:
+    """One adapter, two roles: each implementation is an AudioSink and a MuxStep."""
+    adapters = [FfmpegAudioMuxer(AUDIO_FORMAT, "unused.mp4"), NullAudioMuxer()]
+    for adapter in adapters:
+        assert isinstance(adapter, AudioSink)
+        assert isinstance(adapter, MuxStep)

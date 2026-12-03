@@ -2,7 +2,7 @@
 
 The seam under test is ``DefaultRecordingSession._drain_audio``: the single
 owner of the audio-to-muxer drain invariant. A fake ``AudioSource`` and a
-fake ``AudioMuxer`` are injected via the constructor; no threads, no ffmpeg,
+fake ``AudioSink``/``MuxStep`` are injected via the constructor; no threads, no ffmpeg,
 no platform. Three invariants are asserted directly:
 
 - every captured chunk reaches the muxer (drain-to-empty);
@@ -15,7 +15,7 @@ from pathlib import Path
 
 from screenrec.audio import AudioSource
 from screenrec.capture import Monitor, MonitorTable, WindowRect, WindowSource
-from screenrec.encoder import AudioMuxer, NoopFrameEncoder
+from screenrec.encoder import AudioSink, MuxStep, NoopFrameEncoder
 from screenrec.session import DefaultRecordingSession
 
 _ONE_MONITOR_TABLE = MonitorTable(
@@ -36,7 +36,7 @@ class _ChunkAudioSource(AudioSource):
         return None
 
 
-class _DrainMuxer(AudioMuxer):
+class _DrainMuxer(AudioSink, MuxStep):
     """Records audio chunks; raises on the ``fail_after``-th push."""
 
     def __init__(self, fail_after: int | None = None) -> None:
@@ -74,7 +74,7 @@ class _DummySource(WindowSource):
         return _ONE_MONITOR_TABLE
 
 
-def _session(audio: AudioSource, muxer: AudioMuxer) -> DefaultRecordingSession:
+def _session(audio: AudioSource, muxer: AudioSink) -> DefaultRecordingSession:
     # The encoder is not exercised by _drain_audio; a no-op encoder stands in.
     return DefaultRecordingSession(
         _DummySource(), NoopFrameEncoder(), fps=30, audio=audio, muxer=muxer
@@ -115,4 +115,26 @@ def test_drain_ignores_stop_event_so_tail_is_not_lost() -> None:
     session._drain_audio()
 
     assert muxer.audio == [b"a", b"b"]
+    assert session._error is None
+
+
+class _SinkOnly(AudioSink):
+    """Implements only the push side — proves the session's dependency is the role."""
+
+    def __init__(self) -> None:
+        self.audio: list[bytes] = []
+
+    def push_audio(self, chunk: bytes) -> None:
+        self.audio.append(chunk)
+
+
+def test_session_drain_depends_only_on_the_audio_sink_role() -> None:
+    """The session is typed against AudioSink: a sink-only fake suffices."""
+    audio = _ChunkAudioSource([b"a", b"b"])
+    sink = _SinkOnly()
+    session = _session(audio, sink)
+
+    session._drain_audio()
+
+    assert sink.audio == [b"a", b"b"]
     assert session._error is None

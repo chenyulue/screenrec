@@ -15,10 +15,11 @@ import pytest
 from screenrec.audio import AudioFormat, AudioSource, MicAudioSource
 from screenrec.capture import Monitor, MonitorTable, WindowRect, WindowSource
 from screenrec.encoder import (
-    AudioMuxer,
+    AudioSink,
     FfmpegAudioMuxer,
     FfmpegFrameEncoder,
     FrameEncoder,
+    MuxStep,
 )
 from screenrec.session import DefaultRecordingSession, SessionOutcome
 
@@ -61,7 +62,7 @@ class _RecordingEncoder(FrameEncoder):
         self.aborted = True
 
 
-class _RecordingMuxer(AudioMuxer):
+class _RecordingMuxer(AudioSink, MuxStep):
     """Records pushed audio chunks; ``used`` tracks whether any arrived."""
 
     def __init__(self) -> None:

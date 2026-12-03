@@ -4,7 +4,10 @@ Owns the second stage of the two-stage pipeline: raw s16le audio chunks from
 the audio abstraction are appended to a temporary file, and ``mux`` runs a
 second ffmpeg pass that copies the stage-1 video and encodes the audio into
 the final output. The frame-encoding module composes this seam; it never knows
-about audio (candidate-2 deepening).
+about audio (candidate-2 deepening). The seam is split into two role
+interfaces — ``AudioSink`` (the push surface the recording session sees) and
+``MuxStep`` (the finalization surface the frame-encoding module drives) — so
+each caller is typed against exactly the half it uses.
 """
 
 import subprocess
@@ -21,22 +24,31 @@ from screenrec.encoder.ffmpeg import (
 )
 
 
-class AudioMuxer(ABC):
-    """Muxes captured audio into the final output alongside the video.
+class AudioSink(ABC):
+    """The audio data surface the recording session pushes into.
 
-    The frame-encoding module reads ``used`` to decide whether to run the
-    second pass (``mux``) or simply promote the stage-1 video as the output.
+    The session drains captured audio chunks into the sink; it knows nothing
+    about muxing or finalization.
+    """
+
+    @abstractmethod
+    def push_audio(self, chunk: bytes) -> None:
+        """Append one raw s16le PCM chunk to the audio capture file."""
+        ...
+
+
+class MuxStep(ABC):
+    """The finalization surface the frame-encoding module drives.
+
+    The encoder reads ``used`` to decide whether to run the second pass
+    (``mux``) or simply promote the stage-1 video as the output, and calls
+    ``abort`` on the fatal-stop path.
     """
 
     @property
     @abstractmethod
     def used(self) -> bool:
         """Whether any audio chunk has been pushed."""
-        ...
-
-    @abstractmethod
-    def push_audio(self, chunk: bytes) -> None:
-        """Append one raw s16le PCM chunk to the audio capture file."""
         ...
 
     @abstractmethod
@@ -50,7 +62,7 @@ class AudioMuxer(ABC):
         ...
 
 
-class FfmpegAudioMuxer(AudioMuxer):
+class FfmpegAudioMuxer(AudioSink, MuxStep):
     """Two-stage audio muxing via a second ffmpeg pass.
 
     Owns the raw s16le audio temp file. ``push_audio`` appends chunks and
@@ -122,7 +134,7 @@ class FfmpegAudioMuxer(AudioMuxer):
             self._audio_tmp.unlink()
 
 
-class NullAudioMuxer(AudioMuxer):
+class NullAudioMuxer(AudioSink, MuxStep):
     """No-op muxer for recordings without audio.
 
     All methods are no-ops; ``used`` is always ``False``, so the frame-encoding

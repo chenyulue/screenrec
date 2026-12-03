@@ -28,7 +28,6 @@ from screenrec.capture import (
 )
 from screenrec.capture.window_matching import find_window, list_windows
 from screenrec.encoder import (
-    AudioMuxer,
     FfmpegAudioMuxer,
     FfmpegFrameEncoder,
     FrameEncoder,
@@ -217,7 +216,7 @@ def assemble(args: argparse.Namespace) -> RunPlan:
         output.parent.mkdir(parents=True, exist_ok=True)
     # The audio-muxing seam: a real ffmpeg muxer when audio is recorded, a
     # no-op muxer otherwise. One instance is shared by the encoder and session.
-    muxer: AudioMuxer = (
+    muxer = (
         FfmpegAudioMuxer(audio_format, str(output))
         if audio_format is not None
         else NullAudioMuxer()
