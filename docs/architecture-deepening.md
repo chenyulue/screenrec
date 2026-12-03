@@ -1,0 +1,152 @@
+# screenrec 架构深化说明
+
+本文件记录对 screenrec 代码库所做的四项**模块深化**（deepening）整体变化。四项深化遵循同一脉络：**把浅模块变成深模块**——缩小接口、把复杂性收进接缝（seam）之后，恢复**局部性**（locality，一个概念、一个所有者、一个测面），并让接缝成为**真实接缝**（两种适配器）。
+
+词汇遵循 `/codebase-design`：module（模块）、interface（接口）、depth（深度）、seam（接缝）、adapter（适配器）、leverage（杠杆）、locality（局部性）。领域概念沿用 `GLOSSARY.md`。
+
+---
+
+## 一、总体变化一览
+
+| # | 深化 | 涉及模块 | 核心动作 | 收益 |
+|---|------|---------|---------|------|
+| 1 | 会话统一持有音频排空 | `session` | 两处内联排空 → 单一 `_drain_audio` | 排空不变式单一所有者；错误策略统一（fail-fast） |
+| 2 | 编码器音频混流剥离 | `encoder` | `FrameEncoder` 退回纯视频；混流移入 `AudioMuxer` 接缝 | 接口收缩；接缝真实可测（ffmpeg + 空操作两适配器） |
+| 3 | 窗口匹配独立成模块 | `capture` | 窗口匹配从捕获后端剥离到 `window_matching` | 捕获后端与窗口匹配各守一个模块，各测各的 |
+| 4 | Windows 光标捕获加接缝 | `cursor.platform` | `_cursor_windows` → `WinCursor` 注入接缝 | 镜像 `X11Cursor`，位图捕获逻辑脱离真屏可测 |
+
+**累计改动**：18 个文件，+1093 / −426（含测试）。**校验**：完整测试 105 passed / 2 skipped；全项目 `ruff check` 通过；本次触及的文件 `ruff format` 全部合规。
+
+---
+
+## 二、模块地图：深化前 → 深化后
+
+### 深化前（摩擦所在）
+
+```
+capture/__init__.py      →  捕获后端（WindowSource 抓像素）+ 窗口匹配（list/find_window）
+                               两个领域概念挤在一个模块
+encoder/__init__.py      →  FrameEncoder（push_audio + audio_format）
+                               视频帧、音频块两股数据流挤在一个接口；混流逻辑内联
+session/__init__.py      →  音频排空内联写在 _write_loop 与 stop() 两处，错误处理不一致
+cursor/platform.py       →  X11Cursor（有注入接缝）+ _cursor_windows（无接缝的密集 ctypes）
+                               两侧不对称：一侧可测，一侧只能在真屏上跑
+```
+
+### 深化后
+
+```
+capture/__init__.py          →  纯捕获后端边界（WindowSource、捕获源、WindowRect、ensure_dpi_aware）
+capture/window_matching.py   →  窗口匹配（WindowMatch、list_windows/find_window、平台适配器）
+encoder/__init__.py          →  FrameEncoder 纯视频接口（push / finalize / abort）
+encoder/muxer.py             →  AudioMuxer 接缝（FfmpegAudioMuxer + NullAudioMuxer）
+session/__init__.py          →  _drain_audio：音频→编码器排空不变式的唯一所有者
+cursor/platform.py           →  X11Cursor + WinCursor：两侧对称的注入接缝
+```
+
+每个概念现在都有自己的模块/接缝与测面，接口与实现之间重新拉开**深度**。
+
+---
+
+## 三、逐项深化
+
+### 候选 1：会话统一持有音频排空
+
+**文件**：`src/screenrec/session/__init__.py`、`tests/test_session_drain.py`
+
+**摩擦（before）**：把已捕获音频推入编码器的不变式，写在 `_write_loop` 与 `stop()` 两处，两处循环结构相同但**错误处理不一致**（一处靠外层 try 兜底，一处逐块 `_fail`）。改一处易漏另一处。
+
+**深化（after）**：抽出私有方法 `_drain_audio()`，作为该不变式的**唯一所有者**。两处调用点都改为调用它。
+
+- **签名**：返回 `None`，通过 `_fail` 改状态；不检查 `_stop_event`（保证停止前的尾部音频不丢失）；唯一提前终止是 push 出错（fail-fast）。
+- **门控留在调用点**：`_write_loop` 每帧后无条件排空；`stop()` 仅在优雅路径排空。
+
+**收益**：locality——排空逻辑只维护一份；leverage——一处改、两处生效；错误策略统一；聚焦测试 `test_session_drain.py` 守住"全部块被 push""一次出错即 fatal""排空不检查 `_stop_event`"三条不变式。
+
+---
+
+### 候选 2：编码器音频混流剥离到 `AudioMuxer` 接缝
+
+**文件**：`src/screenrec/encoder/__init__.py`、`src/screenrec/encoder/muxer.py`（新）、`src/screenrec/session/__init__.py`、`src/screenrec/cli/main.py`、`tests/test_muxer.py`（新）及迁移的测试
+
+**摩擦（before）**：`FrameEncoder` 接口为了适配两段式 ffmpeg 混流，长出了 `push_audio` 与 `audio_format`——视频帧与音频块两股数据流挤在一个接口后；预览用的 `NoopFrameEncoder` 还得假装能接收、然后忽略音频半边，属于跨接缝泄漏。
+
+**深化（after）**：
+
+- `FrameEncoder` 退回**纯视频接口**（`push` / `finalize` / `abort`），移除 `push_audio`。
+- 音频混流移入新接缝 `AudioMuxer`（`encoder/muxer.py`）：
+  - `FfmpegAudioMuxer(audio_format, output)`：持有 `audio_tmp`，`push_audio` 追加块并置 `used`，`mux(video_tmp, output)` 跑第二段 ffmpeg（`-c:v copy`）并清理，`abort()` 清理。
+  - `NullAudioMuxer()`：无音频时的空操作适配器。**两个适配器使接缝成为真实接缝**。
+- 编码器始终使用 `video_tmp` 中间文件（去掉按音频分支的特例）；`finalize` 按 `muxer.used` 决定"跑混流"还是"重命名视频中间文件"。
+- 会话的 `_drain_audio` 改向 **muxer** 排空（而非编码器），音频路径彻底脱离编码器接口。
+- `assemble` 构造 muxer（有音频→`FfmpegAudioMuxer`，否则 `NullAudioMuxer`），同一实例传给编码器与会话。
+
+**收益**：接口收缩回视频帧关注点；`NoopFrameEncoder` 不再忽略外来方法；混流逻辑在自身接缝上可测（`test_muxer.py` 守住 `used` 跟踪、`audio_tmp` 生命周期、编码器按 `used` 决定 mux vs. 重命名）；两段式约束仍封在模块内部。
+
+---
+
+### 候选 3：窗口匹配从捕获后端剥离
+
+**文件**：`src/screenrec/capture/__init__.py`、`src/screenrec/capture/window_matching.py`（新）、`src/screenrec/cli/main.py`、`tests/test_window_matching.py`（新）及迁移的测试
+
+**摩擦（before）**：`capture` 模块身兼两职——**捕获后端**（`WindowSource` 抓像素）与**窗口匹配**（`list_windows` / `find_window` 及平台适配器）。想搞懂"怎么录某个窗口"，要在两套逻辑间来回跳。
+
+**深化（after）**：
+
+- 窗口匹配整体迁入新模块 `capture/window_matching.py`：`WindowMatch` 数据类、公共函数 `list_windows` / `find_window`、平台适配器（`_list_windows_*`、`_find_window_*`、`_parse_wmctrl_output`、`_first_match`、`_multiple_match_warning`）。从 `screenrec.capture` 导入 `WindowRect`（单向依赖，无循环）。
+- `capture/__init__.py` 退回**纯捕获后端边界**：保留 `WindowRect`、`WindowSource`、三个捕获源、`_open_mss`、`_erase_excluded_window`、`ensure_dpi_aware`；移除 `WindowMatch` 与全部窗口匹配函数，删掉随之无用的 `subprocess` 导入。
+- CLI 从 `screenrec.capture.window_matching` 导入 `find_window` / `list_windows`；`test_region_window.py` 保留 CLI/端到端测试，窗口匹配纯函数测试迁入 `test_window_matching.py`。
+
+**收益**：locality——每个概念一个模块；捕获后端接口不再携带窗口发现职责；窗口匹配的纯逻辑（wmctrl 解析、首匹配、告警）有了专属测面；删除安全（迁移是集中而非分散）。
+
+---
+
+### 候选 4：Windows 光标捕获加注入接缝
+
+**文件**：`src/screenrec/capture/cursor/platform.py`、`tests/test_cursor_platform.py`
+
+**摩擦（before）**：X11 侧的 `X11Cursor` 有注入接缝（可注入 library/display），好测；Windows 侧的 `_cursor_windows` 是一长段硬编码 ctypes，无接缝，只能在真 Windows 上跑。两侧不对称。
+
+**深化（after）**：
+
+- 抽出 `WinCursor` 类，**镜像 `X11Cursor` 的注入接缝**：构造注入 `win32gui` / `user32` / `gdi32`；`capture()` 内**惰性解析**真实依赖（未注入时才 `import win32gui` / 取 `ctypes.windll`），保持模块在无 pywin32 时可加载。
+- 无 `close()`——与缓存打开 display 的 `X11Cursor` 不同，Windows 路径在单次 `capture()` 内获取/释放 DC，无持久资源。
+- 模块级单例 `_WIN_CURSOR = WinCursor()`；`_cursor_windows()` 退化为薄包装 `_WIN_CURSOR.capture()`；`current_cursor` 分发不变。
+- 单色光标 alpha 修正抽成纯函数 `_correct_monochrome_alpha(data)`，可脱离伪造依赖直接测。
+- `test_cursor_platform.py` 新增 `_FakeWin32Gui` / `_FakeUser32` / `_FakeGdi32` 与 6 个测试，覆盖正常取图、无句柄仅位置、`GetCursorInfo` 失败、`GetDIBits` 失败、单色 alpha 修正、纯函数直测。
+
+**收益**：leverage——X11 与 Windows 两侧获得一致的可测形态；locality——win32 ctypes 封装在接缝之后；`current_cursor` 接口保持轻薄。
+
+---
+
+## 四、贯穿四条深化的共同手法
+
+1. **缩小接口、收拢实现**：每条都把"接口接近实现"的浅模块，变成"接口小、实现深"的深模块（`FrameEncoder` 去掉音频方法、`capture` 去掉窗口匹配函数、`WinCursor` 把密集 ctypes 收进类）。
+2. **恢复局部性**：一个不变式/概念只在一个所有者处维护（`_drain_audio`、`AudioMuxer`、`window_matching`、`WinCursor`），不再散落或重复。
+3. **让接缝真实**：每个新接缝都有两个适配器（`FfmpegAudioMuxer` + `NullAudioMuxer`），或明确的注入点（`X11Cursor`/`WinCursor` 的依赖注入），而非只有一个实现的"假设性接缝"。
+4. **测试跟着接缝走**：每条深化都补了聚焦测面（`test_session_drain`、`test_muxer`、`test_window_matching`、`test_cursor_platform` 的 Windows 侧），与既有集成测试互补。
+
+---
+
+## 五、验证与遗留
+
+**验证**
+
+- 完整测试套件：**105 passed, 2 skipped**。
+- 全项目 `ruff check`：**All checks passed**。
+- 本次触及的 18 个文件：`ruff format` **全部合规**。
+
+**提交历史**
+
+```
+0813a94 重构：Windows 光标捕获抽成 WinCursor 注入接缝，镜像 X11Cursor 可测性
+b8b3c5f 重构：窗口匹配从捕获后端剥离到独立模块，捕获模块退回纯捕获边界
+42f62fa 重构：编码器音频混流剥离到 AudioMuxer 接缝，FrameEncoder 退回纯视频接口
+32a1cf3 chore：ruff 格式化音频与编码器相关文件
+73ab1b7 重构：会话统一持有音频排空不变式，抽出 _drain_audio 收拢两处内联循环
+```
+
+**遗留（非本次深化引入）**
+
+- `tests/open_window.py`、`tests/test_cursor.py`、`tests/test_preview.py` 三个文件存在**既有的格式债务**（`ruff format --check` 会重排它们）。它们不在四条深化触及的范围内，属独立问题，可另行清理。
+- 领域模型未新增术语：四条深化均为模块内部/接缝层面的重构，未引入新的领域概念，`GLOSSARY.md` 无需变更。
