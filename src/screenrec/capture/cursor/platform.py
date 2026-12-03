@@ -11,12 +11,15 @@ This module owns the whole platform matrix for cursor capture: the position
 tracking (``current_cursor``) and the mss ``with_cursor`` capability
 (``mss_composites_cursor``). The X11 display is encapsulated in ``X11Cursor``
 with an explicit lifecycle and an injection seam, so the X11 tracking logic
-is testable without a real display.
+is testable without a real display. The Windows bitmap capture is
+    encapsulated in ``WinCursor`` with an injection seam over the win32
+    dependencies, mirroring ``X11Cursor``.
 """
 
 import ctypes
 import sys
 from contextlib import suppress
+from typing import Any
 
 from screenrec.capture.cursor.annotation import CursorImage
 
@@ -183,10 +186,114 @@ class X11Cursor:
         self._display = 0
 
 
+def _correct_monochrome_alpha(data: bytes) -> bytes:
+    """Derive alpha for a monochrome cursor.
+
+    ``DrawIcon`` leaves alpha at 0 for monochrome cursors, so derive it from
+    the pixel: black is transparent, anything else opaque.
+    """
+    corrected = bytearray(data)
+    for i in range(3, len(corrected), 4):
+        corrected[i] = 0 if data[i - 3 : i] == b"\x00\x00\x00" else 255
+    return bytes(corrected)
+
+
+class WinCursor:
+    """Cursor screen position and bitmap capture over win32 via ctypes.
+
+    Mirrors ``X11Cursor``'s injection seam: pass ``win32gui``/``user32``/``gdi32``
+    to use fakes, so the bitmap-capture logic is testable without a real
+    display. With no injection the real win32 dependencies are resolved lazily
+    inside ``capture`` (so the module loads on hosts without pywin32). The DC
+    and compatible bitmap are acquired and released within a single ``capture``
+    call, so there is no persistent resource or lifecycle to manage.
+    """
+
+    def __init__(
+        self,
+        win32gui: Any = None,
+        user32: Any = None,
+        gdi32: Any = None,
+    ) -> None:
+        self._win32gui = win32gui
+        self._user32 = user32
+        self._gdi32 = gdi32
+
+    def _resolve(self) -> tuple[Any, Any, Any]:
+        """Resolve real dependencies when not injected (lazy, per capture)."""
+        win32gui = self._win32gui
+        if win32gui is None:
+            import win32gui
+        user32 = self._user32
+        if user32 is None:
+            user32 = ctypes.windll.user32
+        gdi32 = self._gdi32
+        if gdi32 is None:
+            gdi32 = ctypes.windll.gdi32
+        return win32gui, user32, gdi32
+
+    def capture(self) -> tuple[tuple[int, int], CursorImage | None]:
+        """Return the cursor's screen position and captured image (or None image)."""
+        win32gui, user32, gdi32 = self._resolve()
+        x, y = win32gui.GetCursorPos()
+
+        cursor_info = _CURSORINFO()
+        cursor_info.cbSize = ctypes.sizeof(_CURSORINFO)
+        if not user32.GetCursorInfo(ctypes.byref(cursor_info)):
+            return (x, y), None
+        hcursor = cursor_info.hCursor
+        if not hcursor:
+            return (x, y), None  # no cursor image available; highlight only
+
+        hdc = user32.GetDC(0)
+        try:
+            memdc = gdi32.CreateCompatibleDC(hdc)
+            try:
+                bitmap = gdi32.CreateCompatibleBitmap(hdc, CURSOR_SIZE, CURSOR_SIZE)
+                gdi32.SelectObject(memdc, bitmap)
+                user32.DrawIcon(memdc, 0, 0, hcursor)
+
+                pixels = ctypes.create_string_buffer(CURSOR_SIZE * CURSOR_SIZE * 4)
+                bmi = _BITMAPINFO()
+                bmi.bmiHeader.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+                bmi.bmiHeader.biWidth = CURSOR_SIZE
+                bmi.bmiHeader.biHeight = -CURSOR_SIZE  # top-down rows
+                bmi.bmiHeader.biPlanes = 1
+                bmi.bmiHeader.biBitCount = 32
+                if (
+                    gdi32.GetDIBits(
+                        memdc, bitmap, 0, CURSOR_SIZE, pixels, ctypes.byref(bmi), 0
+                    )
+                    != CURSOR_SIZE
+                ):
+                    return (x, y), None
+
+                icon_info = _ICONINFO()
+                if not user32.GetIconInfo(hcursor, ctypes.byref(icon_info)):
+                    return (x, y), None
+
+                data = bytes(pixels)
+                if not icon_info.hbmColor:
+                    data = _correct_monochrome_alpha(data)
+                return (x, y), CursorImage(
+                    pixels=data,
+                    width=CURSOR_SIZE,
+                    height=CURSOR_SIZE,
+                    hotspot=(icon_info.xHotspot, icon_info.yHotspot),
+                )
+            finally:
+                gdi32.DeleteDC(memdc)
+        finally:
+            user32.ReleaseDC(0, hdc)
+
+
 # Module-level singleton: the X11 display is opened once and reused across
 # frames (opening per frame would be prohibitively slow). The capture loop runs
 # on one thread, so the cached display sees no concurrent use.
 _X11_CURSOR = X11Cursor()
+
+# Module-level singleton: the win32 dependencies are resolved lazily per capture.
+_WIN_CURSOR = WinCursor()
 
 
 def _cursor_x11() -> tuple[tuple[int, int], CursorImage | None] | None:
@@ -197,72 +304,6 @@ def _cursor_x11() -> tuple[tuple[int, int], CursorImage | None] | None:
     return position, None
 
 
-def _cursor_windows() -> tuple[tuple[int, int], CursorImage | None] | None:
-    """Cursor screen position and bitmap via win32.
-
-    The position comes from ``GetCursorPos`` (pywin32). The cursor bitmap is
-    captured with the raw win32 API (a port of upstream mss PR #272):
-    ``GetCursorInfo`` yields the cursor handle, ``DrawIcon`` renders it onto a
-    compatible bitmap, ``GetDIBits`` reads the pixels back, and
-    ``GetIconInfo`` provides the hotspot. pywin32's own ``GetCursorInfo`` does
-    not expose a usable cursor handle, so the raw API is used for the image.
-    """
-    import win32gui
-
-    x, y = win32gui.GetCursorPos()
-
-    user32 = ctypes.windll.user32
-    cursor_info = _CURSORINFO()
-    cursor_info.cbSize = ctypes.sizeof(_CURSORINFO)
-    if not user32.GetCursorInfo(ctypes.byref(cursor_info)):
-        return (x, y), None
-    hcursor = cursor_info.hCursor
-    if not hcursor:
-        return (x, y), None  # no cursor image available; highlight only
-
-    gdi32 = ctypes.windll.gdi32
-    hdc = user32.GetDC(0)
-    try:
-        memdc = gdi32.CreateCompatibleDC(hdc)
-        try:
-            bitmap = gdi32.CreateCompatibleBitmap(hdc, CURSOR_SIZE, CURSOR_SIZE)
-            gdi32.SelectObject(memdc, bitmap)
-            user32.DrawIcon(memdc, 0, 0, hcursor)
-
-            pixels = ctypes.create_string_buffer(CURSOR_SIZE * CURSOR_SIZE * 4)
-            bmi = _BITMAPINFO()
-            bmi.bmiHeader.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
-            bmi.bmiHeader.biWidth = CURSOR_SIZE
-            bmi.bmiHeader.biHeight = -CURSOR_SIZE  # top-down rows
-            bmi.bmiHeader.biPlanes = 1
-            bmi.bmiHeader.biBitCount = 32
-            if (
-                gdi32.GetDIBits(
-                    memdc, bitmap, 0, CURSOR_SIZE, pixels, ctypes.byref(bmi), 0
-                )
-                != CURSOR_SIZE
-            ):
-                return (x, y), None
-
-            icon_info = _ICONINFO()
-            if not user32.GetIconInfo(hcursor, ctypes.byref(icon_info)):
-                return (x, y), None
-
-            data = bytes(pixels)
-            if not icon_info.hbmColor:
-                # Monochrome cursor: DrawIcon leaves alpha at 0, so derive it
-                # from the pixel: black is transparent, anything else opaque.
-                corrected = bytearray(data)
-                for i in range(3, len(corrected), 4):
-                    corrected[i] = 0 if data[i - 3 : i] == b"\x00\x00\x00" else 255
-                data = bytes(corrected)
-            return (x, y), CursorImage(
-                pixels=data,
-                width=CURSOR_SIZE,
-                height=CURSOR_SIZE,
-                hotspot=(icon_info.xHotspot, icon_info.yHotspot),
-            )
-        finally:
-            gdi32.DeleteDC(memdc)
-    finally:
-        user32.ReleaseDC(0, hdc)
+def _cursor_windows() -> tuple[tuple[int, int], CursorImage | None]:
+    """Cursor screen position and bitmap via win32 (delegates to ``WinCursor``)."""
+    return _WIN_CURSOR.capture()
