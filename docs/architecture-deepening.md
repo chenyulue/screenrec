@@ -17,8 +17,9 @@
 | 5 | 会话停止契约收归单所有者 | `session`、`cli` | `run()` 内部停 + `main()` 再调 `stop()` 双入口 → `run()` 唯一驱动 + `request_stop()` 触发接缝 | 停止契约单一所有者；拆除中断韧性，结果保证可测 |
 | 6 | 监控表值对象化 | `capture`、`preview` | 原始 mss 监控 dict 跨接缝泄漏 → `Monitor`/`MonitorTable` 值类型，索引惯例封在接缝后 | 监控几何单一定义；预览放置策略不再依赖库内部数据结构 |
 | 7 | 解开 encoder↔muxer 纠缠 | `encoder` | 私有导入 + noqa 顺序技巧维系双向环 → 共享接缝 `encoder.ffmpeg`（错误类型/进程隔离/二进制解析） | 共享词汇单一所有者；muxer 独立可导入；环消除 |
+| 8 | 失败策略提升为纯决策 | `session` | `_stop()` 内三处分支编码失败策略 → `decide_stop(error, phase)` 纯决策 + 编排执行 | 规则脱离线程时序可测；编排退化为查表执行 |
 
-**累计改动**：45 个文件，+1542 / −590（含测试）。**校验**：完整测试 119 passed / 2 skipped；全项目 `ruff check` 通过；本次触及的文件 `ruff format` 全部合规。
+**累计改动**：47 个文件，+1714 / −636（含测试）。**校验**：完整测试 125 passed / 2 skipped；全项目 `ruff check` 通过；本次触及的文件 `ruff format` 全部合规。
 
 ---
 
@@ -153,6 +154,16 @@ cursor/platform.py           →  X11Cursor + WinCursor：两侧对称的注入�
 - ADR-0002 依赖方向修订：`encoder.muxer` 依赖 `audio` 与共享接缝 `encoder.ffmpeg`，不再依赖 `encoder`；模块地图补充 `ffmpeg.py`。
 **收益**：locality——错误类型、隔离策略、二进制解析一处定义、一种导入面；leverage——两段管线共享同一份词汇，muxer 独立可测；环消除后导入顺序不再约束模块组织；`test_ffmpeg_seam.py` 钉住共享词汇（错误类型同一性、两平台隔离分支、二进制解析）。
 ---
+### 候选 8：失败策略提升为纯决策
+**文件**：`src/screenrec/session/__init__.py`、`tests/test_failure_policy.py`
+**摩擦（before）**：失败策略——何时优雅、排空失败如何翻转为致命、何时中止编码管线而非收尾——编码在 `_stop()` 约 60 行的分支里，共享 `_error` 状态由三个循环写入、结尾重读。规则是模块最深的概念，测面却是线程时序。
+**深化（after）**：
+- 纯决策 `decide_stop(error, phase) -> StopDecision`，与 `StopPhase`（三个决策点：排空前/排空后/收尾后）、`StopAction`（DRAIN/ABORT/FINALIZE/NONE）、`StopDecision`（动作 + 结果）类型一起定义在 `session` 模块级——失败策略是 recording session 概念的一部分，深化留在模块内部。
+- 六种 (错误 × 阶段) 组合构成规则表：任何阶段有错误即致命，收尾前还须中止编码管线（保留部分输出）；无错误则排空→收尾，结果只在收尾后确定（收尾失败翻转为致命）。
+- `_stop()` 退化为编排：拆除不变，循环在每个阶段边界咨询策略、机械执行返回的动作；排空与收尾抽出为 `_drain_phase()`/`_finalize_phase()` 助手，错误检测（`_fail`、`_interrupt_as_error`）仍在编排层——检测与决策分离。
+- 新增 6 个纯决策测试，直接枚举规则表，钉住三条不变式（排空失败翻转致命、致命即中止/优雅即收尾、收尾失败翻转致命）；既有线程时序测试不动，行为断言不变。
+**收益**：locality——失败策略是一份纯规则表，不是拆除分支里的散点；leverage——规则测试不再依赖线程与时序；接口不变，深化完全在接缝内。
+---
 ## 四、贯穿四条深化的共同手法
 
 1. **缩小接口、收拢实现**：每条都把"接口接近实现"的浅模块，变成"接口小、实现深"的深模块（`FrameEncoder` 去掉音频方法、`capture` 去掉窗口匹配函数、`WinCursor` 把密集 ctypes 收进类）。
@@ -166,9 +177,9 @@ cursor/platform.py           →  X11Cursor + WinCursor：两侧对称的注入�
 
 **验证**
 
-- 完整测试套件：**119 passed, 2 skipped**。
+- 完整测试套件：**125 passed, 2 skipped**。
 - 全项目 `ruff check`：**All checks passed**。
-- 本次触及的 7 个文件（含新增 `encoder/ffmpeg.py`、`test_ffmpeg_seam.py`）：`ruff format` **全部合规**。
+- 本次触及的 2 个文件：`ruff format` **全部合规**。
 
 **提交历史**
 
@@ -176,7 +187,8 @@ cursor/platform.py           →  X11Cursor + WinCursor：两侧对称的注入�
 0813a94 重构：Windows 光标捕获抽成 WinCursor 注入接缝，镜像 X11Cursor 可测性
 dmuba 重构：录制会话停止契约收归单所有者，run() 唯一驱动、request_stop() 触发
 ttium 重构：监控表值对象化，Monitor/MonitorTable 封住捕获接缝，预览放置改吃值类型
-重构：解开 encoder↔muxer 纠缠，共享 ffmpeg 词汇收归 encoder.ffmpeg 单一所有者
+modkn 重构：解开 encoder↔muxer 纠缠，共享 ffmpeg 词汇收归 encoder.ffmpeg 单一所有者
+重构：失败策略提升为纯决策，decide_stop 规则表脱离 _stop() 分支
 b8b3c5f 重构：窗口匹配从捕获后端剥离到独立模块，捕获模块退回纯捕获边界
 42f62fa 重构：编码器音频混流剥离到 AudioMuxer 接缝，FrameEncoder 退回纯视频接口
 32a1cf3 chore：ruff 格式化音频与编码器相关文件

@@ -17,6 +17,7 @@ import time
 from abc import ABC, abstractmethod
 from contextlib import suppress
 from dataclasses import dataclass
+from enum import Enum
 from typing import Literal
 
 from screenrec.audio import AudioSource, NoopAudioSource
@@ -48,6 +49,69 @@ def _interrupt_as_error(message: str, interrupt: KeyboardInterrupt) -> RuntimeEr
     error = RuntimeError(message)
     error.__cause__ = interrupt
     return error
+
+
+class StopPhase(Enum):
+    """The decision points of a stop, in order."""
+
+    PRE_DRAIN = "pre-drain"  # teardown start, before the audio/tail drain
+    POST_DRAIN = "post-drain"  # after the drain, before finalize
+    POST_FINALIZE = "post-finalize"  # after finalize: the outcome is decided
+
+
+class StopAction(Enum):
+    """What the failure policy chooses to do next at a decision point."""
+
+    DRAIN = "drain"  # proceed to the drain phase
+    ABORT = "abort"  # abort the encoding pipeline (fatal stop)
+    FINALIZE = "finalize"  # proceed to finalize
+    NONE = "none"  # nothing more to do
+
+
+@dataclass(frozen=True)
+class StopDecision:
+    """One verdict of the failure policy: the next action and, when the
+    stop is already determined, the outcome itself."""
+
+    action: StopAction
+    outcome: SessionOutcome | None = None
+
+
+def decide_stop(error: Exception | None, phase: StopPhase) -> StopDecision:
+    """The failure policy as a pure decision (GLOSSARY: graceful/fatal stop).
+
+    Given whether an error has been recorded and which decision point the
+    stop has reached, decide the next action and — once the stop is
+    determined — the outcome. The rules:
+
+    - an error at any phase means a fatal stop; before finalize it also
+      means the encoding pipeline is aborted (partial output retained);
+    - without an error the stop drains, then finalizes; the outcome is
+      decided only after finalize (a finalize failure flips it to fatal);
+    - the drain/finalize phases record failures through ``_fail``, which is
+      why the policy is consulted again after each phase.
+    """
+    if error is not None:
+        action = (
+            StopAction.NONE if phase is StopPhase.POST_FINALIZE else StopAction.ABORT
+        )
+        return StopDecision(action, SessionOutcome("fatal", error))
+    if phase is StopPhase.PRE_DRAIN:
+        return StopDecision(StopAction.DRAIN)
+    if phase is StopPhase.POST_DRAIN:
+        return StopDecision(StopAction.FINALIZE)
+    return StopDecision(StopAction.NONE, SessionOutcome("graceful"))
+
+
+_STOP_PHASE_ORDER = {
+    StopPhase.PRE_DRAIN: StopPhase.POST_DRAIN,
+    StopPhase.POST_DRAIN: StopPhase.POST_FINALIZE,
+}
+
+
+def _next_stop_phase(phase: StopPhase) -> StopPhase:
+    """The decision point following ``phase`` in the stop sequence."""
+    return _STOP_PHASE_ORDER[phase]
 
 
 class RecordingSession(ABC):
@@ -179,6 +243,10 @@ class DefaultRecordingSession(RecordingSession):
         a ``KeyboardInterrupt`` landing during teardown is coalesced into
         the stop trigger, and the outcome is still computed — an interrupt
         never silently skips finalization.
+
+        The failure policy itself is a pure decision (``decide_stop``): this
+        method only orchestrates — teardown, then executing the action the
+        policy chooses at each phase boundary.
         """
         with self._lock:
             if self._outcome is not None:
@@ -196,55 +264,62 @@ class DefaultRecordingSession(RecordingSession):
                 self._preview.close()
         with suppress(KeyboardInterrupt):
             self._audio.stop()
-        if self._error is not None:
-            # Fatal stop: abort the encoding pipeline so the partial output
-            # is flushed deterministically, and retain it unfinalized
-            # (GLOSSARY).
-            self._abort_encoder()
-            outcome = SessionOutcome("fatal", self._error)
-        else:
-            # Drain the audio tail captured before the stop, so the last
-            # chunks are muxed into the finalized file.
-            try:
-                self._drain_audio()
-            except KeyboardInterrupt as exc:
-                # Interrupted mid-drain: the tail cannot be guaranteed, so
-                # report fatal rather than finalize without it.
-                self._fail(
-                    _interrupt_as_error("audio drain interrupted during stop", exc)
-                )
-            # Graceful stop: drain whatever is still queued so the tail of
-            # the recording is not lost, then finalize normally.
-            while not self._queue.empty():
-                try:
-                    self._encoder.push(self._queue.get_nowait())
-                except KeyboardInterrupt as exc:
-                    self._fail(
-                        _interrupt_as_error("tail drain interrupted during stop", exc)
-                    )
-                except Exception as exc:
-                    self._fail(exc)
-            if self._error is not None:
-                # A drain failure flips the stop to fatal: abort instead of
-                # finalizing (the invariant the failure-policy tests assert).
+        outcome: SessionOutcome | None = None
+        phase = StopPhase.PRE_DRAIN
+        while outcome is None:
+            decision = decide_stop(self._error, phase)
+            if decision.action is StopAction.ABORT:
                 self._abort_encoder()
-                outcome = SessionOutcome("fatal", self._error)
-            else:
-                try:
-                    self._encoder.finalize()
-                except KeyboardInterrupt as exc:
-                    self._fail(
-                        _interrupt_as_error("encoding finalization interrupted", exc)
-                    )
-                except Exception as exc:
-                    self._fail(exc)
-                outcome = (
-                    SessionOutcome("fatal", self._error)
-                    if self._error is not None
-                    else SessionOutcome("graceful")
-                )
+            elif decision.action is StopAction.DRAIN:
+                self._drain_phase()
+            elif decision.action is StopAction.FINALIZE:
+                self._finalize_phase()
+            outcome = decision.outcome
+            if outcome is None:
+                # The phase may have recorded a failure through _fail; the
+                # policy decides the next step from the new state.
+                phase = _next_stop_phase(phase)
         self._outcome = outcome
         return outcome
+
+    def _drain_phase(self) -> None:
+        """Drain the audio tail and the queued frames (orchestration).
+
+        Failures during the drain are recorded through ``_fail``; the
+        failure policy decides what they mean at the next phase boundary.
+        """
+        # Drain the audio tail captured before the stop, so the last
+        # chunks are muxed into the finalized file.
+        try:
+            self._drain_audio()
+        except KeyboardInterrupt as exc:
+            # Interrupted mid-drain: the tail cannot be guaranteed, so
+            # report fatal rather than finalize without it.
+            self._fail(_interrupt_as_error("audio drain interrupted during stop", exc))
+        # Drain whatever is still queued so the tail of the recording is not
+        # lost; a push failure flips the stop to fatal (via _fail).
+        while not self._queue.empty():
+            try:
+                self._encoder.push(self._queue.get_nowait())
+            except KeyboardInterrupt as exc:
+                self._fail(
+                    _interrupt_as_error("tail drain interrupted during stop", exc)
+                )
+            except Exception as exc:
+                self._fail(exc)
+
+    def _finalize_phase(self) -> None:
+        """Finalize the encoding pipeline (orchestration).
+
+        A finalize failure is recorded through ``_fail``, which the failure
+        policy turns into a fatal outcome at the post-finalize boundary.
+        """
+        try:
+            self._encoder.finalize()
+        except KeyboardInterrupt as exc:
+            self._fail(_interrupt_as_error("encoding finalization interrupted", exc))
+        except Exception as exc:
+            self._fail(exc)
 
     def _join_threads(self) -> None:
         """Join the capture and writer threads, absorbing interrupts.

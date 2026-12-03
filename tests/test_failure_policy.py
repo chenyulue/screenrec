@@ -12,7 +12,13 @@ import time
 
 from screenrec.capture import Monitor, MonitorTable, WindowRect, WindowSource
 from screenrec.encoder import FrameEncoder
-from screenrec.session import DefaultRecordingSession, SessionOutcome
+from screenrec.session import (
+    DefaultRecordingSession,
+    SessionOutcome,
+    StopAction,
+    StopPhase,
+    decide_stop,
+)
 
 _ONE_MONITOR_TABLE = MonitorTable(
     all_screen=Monitor(0, 0, 1920, 1080),
@@ -157,3 +163,48 @@ def test_drain_failure_flips_stop_to_fatal() -> None:
     assert "encoder died" in str(outcome.error)
     assert encoder.aborted, "drain failure must abort the encoder"
     assert not encoder.finalized, "drain failure must not finalize the encoder"
+
+
+def test_decide_stop_error_at_pre_drain_aborts_fatal() -> None:
+    """An error recorded before the drain: abort the pipeline, fatal stop."""
+    error = RuntimeError("boom")
+    decision = decide_stop(error, StopPhase.PRE_DRAIN)
+    assert decision.action is StopAction.ABORT
+    assert decision.outcome == SessionOutcome("fatal", error)
+
+
+def test_decide_stop_error_at_post_drain_aborts_fatal() -> None:
+    """A drain failure flips the stop: abort instead of finalize."""
+    error = RuntimeError("drain failed")
+    decision = decide_stop(error, StopPhase.POST_DRAIN)
+    assert decision.action is StopAction.ABORT
+    assert decision.outcome == SessionOutcome("fatal", error)
+
+
+def test_decide_stop_error_at_post_finalize_reports_fatal_without_action() -> None:
+    """After finalize there is nothing left to abort; the outcome is fatal."""
+    error = RuntimeError("finalize failed")
+    decision = decide_stop(error, StopPhase.POST_FINALIZE)
+    assert decision.action is StopAction.NONE
+    assert decision.outcome == SessionOutcome("fatal", error)
+
+
+def test_decide_stop_no_error_pre_drain_proceeds_to_drain() -> None:
+    """Without an error, teardown proceeds to the drain; outcome pending."""
+    decision = decide_stop(None, StopPhase.PRE_DRAIN)
+    assert decision.action is StopAction.DRAIN
+    assert decision.outcome is None
+
+
+def test_decide_stop_no_error_post_drain_proceeds_to_finalize() -> None:
+    """After a clean drain, the pipeline is finalized; outcome pending."""
+    decision = decide_stop(None, StopPhase.POST_DRAIN)
+    assert decision.action is StopAction.FINALIZE
+    assert decision.outcome is None
+
+
+def test_decide_stop_no_error_post_finalize_is_graceful() -> None:
+    """A clean finalize ends the stop graceful."""
+    decision = decide_stop(None, StopPhase.POST_FINALIZE)
+    assert decision.action is StopAction.NONE
+    assert decision.outcome == SessionOutcome("graceful")
