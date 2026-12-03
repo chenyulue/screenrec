@@ -94,9 +94,9 @@ def test_cursor_image_composited_at_hotspot() -> None:
         pixels=bytes((0, 0, 255, 255)) * 16, width=4, height=4, hotspot=(2, 2)
     )
     frame = _blank_frame()
-    CursorAnnotator(
-        FRAME_W, FRAME_H, provider=_provider((10, 10), image)
-    ).annotate(frame)
+    CursorAnnotator(FRAME_W, FRAME_H, provider=_provider((10, 10), image)).annotate(
+        frame
+    )
     # Image top-left is hotspot-adjusted: (10 - 2, 10 - 2) = (8, 8).
     for y in range(4):
         for x in range(4):

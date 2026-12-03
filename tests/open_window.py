@@ -32,9 +32,16 @@ XCreateSimpleWindow = _configure_x11(
     "XCreateSimpleWindow",
     ctypes.c_ulong,
     [
-        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
-        ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong,
-        ctypes.c_void_p, ctypes.c_ulong,
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint,
+        ctypes.c_uint,
+        ctypes.c_uint,
+        ctypes.c_ulong,
+        ctypes.c_void_p,
+        ctypes.c_ulong,
     ],
 )
 XMapWindow = _configure_x11("XMapWindow", None, [ctypes.c_void_p, ctypes.c_ulong])
@@ -49,8 +56,14 @@ XChangeProperty = _configure_x11(
     "XChangeProperty",
     None,
     [
-        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
-        ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint,
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_uint,
     ],
 )
 XCloseDisplay = _configure_x11("XCloseDisplay", None, [ctypes.c_void_p])
