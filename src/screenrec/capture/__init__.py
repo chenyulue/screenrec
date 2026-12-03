@@ -43,13 +43,14 @@ class WindowRect:
 class WindowSource(ABC):
     """A source of raw screen frames for the recording pipeline."""
 
-    # Window rectangle painted out of every frame. Set once by the recording
-    # session via ``set_exclude`` before the capture thread starts, so the
-    # capture thread only ever reads a fixed value.
+    # Window rectangle painted out of every frame. The recording session
+    # sets it via ``set_exclude`` before the capture thread starts, and may
+    # live-update it as the preview window is dragged — the capture thread
+    # reads whatever value is current on each frame.
     _exclude: WindowRect | None = None
 
     def set_exclude(self, rect: WindowRect | None) -> None:
-        """Set the window rectangle to erase from every frame."""
+        """Set the window rectangle to erase from every frame (may be updated live)."""
         self._exclude = rect
 
     @property

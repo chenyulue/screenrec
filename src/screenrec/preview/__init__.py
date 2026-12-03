@@ -64,6 +64,11 @@ class Preview(ABC):
         ...
 
     @abstractmethod
+    def refresh_rect(self) -> WindowRect | None:
+        """Re-query the window's current rect, or None when it is not locatable."""
+        ...
+
+    @abstractmethod
     def close(self) -> None:
         """Close the preview window."""
         ...
@@ -115,8 +120,7 @@ class OpenCvPreview(Preview):
             # request: the preview lands on the intended monitor.
             cv2.moveWindow(self.WINDOW_NAME, self._position[0], self._position[1])
             self._position = None
-        self._update_rect()
-        return self._rect
+        return self.refresh_rect()
 
     def show(self, frame: bytes) -> None:
         bgra = np.frombuffer(frame, dtype=np.uint8).reshape(
@@ -130,18 +134,23 @@ class OpenCvPreview(Preview):
     def quit_requested(self) -> bool:
         return self._quit
 
-    def _update_rect(self) -> None:
-        """Cache the window's rect on the virtual screen.
+    def refresh_rect(self) -> WindowRect | None:
+        """Re-query the window's current rect, or None when it is not locatable.
 
-        getWindowImageRect is a GUI call, so it only ever runs on the main
-        thread (from prepare()), never from the capture thread.
+        The user can drag the preview window while recording, so the session
+        refreshes this on the main thread and rewires the capture erase to
+        follow the window — or clears it once the window leaves the captured
+        area. getWindowImageRect is a GUI call, so it only ever runs on the
+        main thread, never from the capture thread.
         """
         try:
             x, y, width, height = cv2.getWindowImageRect(self.WINDOW_NAME)
         except cv2.error:
-            return
+            return None
         if width > 0 and height > 0:
             self._rect = WindowRect(x, y, width, height)
+            return self._rect
+        return None
 
     def close(self) -> None:
         # Tear down only this window, not every OpenCV window in the process.

@@ -113,6 +113,10 @@ class _FakePreview(Preview):
         """Return the fake's fixed rect (or None when it is unset)."""
         return self.rect
 
+    def refresh_rect(self) -> WindowRect | None:
+        """Return the fake's current rect for the session's live exclude update."""
+        return self.rect
+
     def close(self) -> None:
         self.closed = True
 
@@ -144,9 +148,7 @@ def test_preview_q_triggers_graceful_stop() -> None:
 def test_no_preview_does_not_touch_display() -> None:
     """With preview off, the session records and finalizes normally."""
     encoder = _RecordingEncoder()
-    session = DefaultRecordingSession(
-        _NeverFails(), encoder, fps=30, duration=0.1
-    )
+    session = DefaultRecordingSession(_NeverFails(), encoder, fps=30, duration=0.1)
 
     session.start()
     outcome = session.run()
@@ -176,6 +178,7 @@ class _FakeSct:
 class _FakeShot:
     def __init__(self, raw: bytearray) -> None:
         self.raw = raw
+
 
 # mss-style monitor tables: index 0 is the virtual screen, the rest are
 # physical monitors.
@@ -286,6 +289,74 @@ def test_exclude_is_set_before_the_first_captured_frame() -> None:
     assert source.seen == preview.rect
 
 
+class _RecordingExcludeSource(WindowSource):
+    """Records every rect passed to set_exclude, and serves frames."""
+
+    def __init__(self) -> None:
+        self.excludes: list[WindowRect | None] = []
+
+    def set_exclude(self, rect: WindowRect | None) -> None:
+        self.excludes.append(rect)
+        self._exclude = rect
+
+    def grab(self) -> bytes:
+        return b"\x00" * 16
+
+    def capture_rect(self) -> WindowRect:
+        return WindowRect(0, 0, 4, 4)
+
+    def monitors(self) -> list[dict]:
+        return []
+
+
+class _MovingPreview(Preview):
+    """Fake preview whose refresh_rect walks a sequence of rects."""
+
+    def __init__(self, rects: list[WindowRect | None]) -> None:
+        self._rects = rects
+        self._i = 0
+        self._quit = False
+        self.closed = False
+
+    def show(self, frame: bytes) -> None:
+        return
+
+    def quit_requested(self) -> bool:
+        return self._i >= len(self._rects)
+
+    def prepare(self) -> WindowRect | None:
+        return self._rects[0]
+
+    def refresh_rect(self) -> WindowRect | None:
+        if self._i < len(self._rects):
+            rect = self._rects[self._i]
+            self._i += 1
+            return rect
+        return None
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_preview_exclude_follows_window_when_dragged() -> None:
+    """Regression: dragging the preview window updates the capture exclude.
+
+    The erase must follow the window as it moves and clear once it is no
+    longer locatable, instead of staying fixed at the initial rect.
+    """
+    rects = [WindowRect(0, 0, 2, 2), WindowRect(10, 10, 2, 2), None]
+    preview = _MovingPreview(rects)
+    source = _RecordingExcludeSource()
+    session = DefaultRecordingSession(
+        source, _RecordingEncoder(), fps=30, preview=preview
+    )
+    outcome = _run_to_completion(session)
+    assert outcome.status == "graceful"
+    # The moved rect reached the source, and the final (cleared) exclude is None.
+    assert WindowRect(10, 10, 2, 2) in source.excludes
+    assert source.excludes[-1] is None
+
+
 def test_fullscreen_capture_places_preview_on_spare_monitor() -> None:
     """Fullscreen capture places the preview on a monitor it does not touch."""
     capture_rect = WindowRect(0, 0, 1920, 1080)
@@ -342,10 +413,17 @@ def ffprobe_frames(path: Path) -> int:
     assert ffprobe is not None, "ffprobe is not installed"
     result = subprocess.run(
         [
-            ffprobe, "-v", "error", "-count_frames",
-            "-select_streams", "v:0",
-            "-show_entries", "stream=nb_read_frames",
-            "-of", "csv=p=0", str(path),
+            ffprobe,
+            "-v",
+            "error",
+            "-count_frames",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=nb_read_frames",
+            "-of",
+            "csv=p=0",
+            str(path),
         ],
         capture_output=True,
         text=True,
@@ -365,8 +443,16 @@ def test_preview_recording_produces_valid_mp4(tmp_path: Path) -> None:
     """--preview records a valid MP4; the preview path does not break recording."""
     output = tmp_path / "preview.mp4"
     result = run_screenrec(
-        "--monitor", "1", "--duration", "1", "--fps", "15",
-        "--preview", "--output", str(output), cwd=tmp_path,
+        "--monitor",
+        "1",
+        "--duration",
+        "1",
+        "--fps",
+        "15",
+        "--preview",
+        "--output",
+        str(output),
+        cwd=tmp_path,
     )
 
     assert result.returncode == 0, result.stderr
@@ -377,8 +463,14 @@ def test_preview_recording_produces_valid_mp4(tmp_path: Path) -> None:
 def test_preview_only_writes_no_file(tmp_path: Path) -> None:
     """--preview-only shows the capture live and writes no video file."""
     result = run_screenrec(
-        "--monitor", "1", "--duration", "1", "--fps", "15",
-        "--preview-only", cwd=tmp_path,
+        "--monitor",
+        "1",
+        "--duration",
+        "1",
+        "--fps",
+        "15",
+        "--preview-only",
+        cwd=tmp_path,
     )
 
     assert result.returncode == 0, result.stderr

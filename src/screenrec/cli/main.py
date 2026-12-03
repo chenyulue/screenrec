@@ -119,7 +119,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--mic",
         metavar="DEVICE",
-        help="Microphone device (index or name) for --audio; default: system default",
+        help="Microphone device (index or name); implies --audio (system default)",
     )
 
     return parser
@@ -202,7 +202,11 @@ def assemble(args: argparse.Namespace) -> RunPlan:
 
     audio_format: AudioFormat | None = None
     audio: AudioSource = NoopAudioSource()
-    if args.audio and not preview_only:
+    # --mic implies --audio: specifying a mic device means the user wants mic
+    # audio, so it must not be silently ignored when --audio is left at its
+    # default.
+    audio_on = args.audio or args.mic is not None
+    if audio_on and not preview_only:
         audio_format = AudioFormat(DEFAULT_SAMPLE_RATE, DEFAULT_CHANNELS)
         audio = MicAudioSource(device=args.mic, audio_format=audio_format)
 

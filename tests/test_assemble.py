@@ -149,6 +149,34 @@ def test_assemble_audio_wires_mic_and_muxer(monkeypatch, tmp_path) -> None:
     assert plan.output == tmp_path / "rec.mp4"
 
 
+def test_assemble_mic_implies_audio(monkeypatch, tmp_path) -> None:
+    """Regression: --mic alone must wire mic audio, not be silently ignored.
+
+    Specifying a mic device means the user wants mic audio, so it implies
+    --audio even when --audio is left at its default (off).
+    """
+    cli_main = _patch(monkeypatch, tmp_path)
+    captured: dict = {}
+
+    class _FakeMic:
+        def __init__(self, device=None, audio_format=None) -> None:
+            captured["device"] = device
+            captured["mic_format"] = audio_format
+
+    class _CapturingEncoder:
+        def __init__(self, *args, **kwargs) -> None:
+            captured["muxer"] = kwargs.get("muxer")
+
+    monkeypatch.setattr(cli_main, "MicAudioSource", _FakeMic)
+    monkeypatch.setattr(cli_main, "FfmpegFrameEncoder", _CapturingEncoder)
+
+    plan = assemble(_args("--mic", "my mic"))
+    assert captured["device"] == "my mic"
+    assert captured["mic_format"] == AudioFormat(44100, 2)
+    assert isinstance(captured["muxer"], FfmpegAudioMuxer)
+    assert plan.output == tmp_path / "rec.mp4"
+
+
 def test_assemble_default_wires_no_audio(monkeypatch, tmp_path) -> None:
     cli_main = _patch(monkeypatch, tmp_path)
     captured: dict = {}
