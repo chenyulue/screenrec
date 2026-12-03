@@ -41,7 +41,6 @@ class RecordingSession(ABC):
         ...
 
     @abstractmethod
-    @abstractmethod
     def stop(self) -> SessionOutcome:
         """End the recording session and return how it ended."""
         ...
