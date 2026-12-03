@@ -6,15 +6,18 @@ is needed — the subprocess end-to-end tests stay as the real-platform layer.
 """
 
 import argparse
+import signal
 from importlib import import_module
+from typing import cast
 
 import pytest
 
 from screenrec.audio import AudioFormat
 from screenrec.capture import WindowRect
 from screenrec.capture.window_matching import WindowMatch
-from screenrec.cli.main import assemble, build_parser
+from screenrec.cli.main import _install_stop_signal_handlers, assemble, build_parser
 from screenrec.encoder import FfmpegAudioMuxer, NullAudioMuxer
+from screenrec.session import DefaultRecordingSession
 
 
 class _FakeSource:
@@ -190,3 +193,36 @@ def test_assemble_default_wires_no_audio(monkeypatch, tmp_path) -> None:
     assemble(_args())
 
     assert isinstance(captured["muxer"], NullAudioMuxer)
+
+
+def test_install_stop_signal_handlers_routes_ctrl_c_to_request_stop(
+    monkeypatch,
+) -> None:
+    """Ctrl+C and SIGTERM must trigger a graceful stop via request_stop.
+
+    Regression: Ctrl+C used to raise KeyboardInterrupt and, because ffmpeg
+    shared the process group, killed ffmpeg — yielding a fatal partial stop.
+    Routing the signals through request_stop makes them behave like q/Enter.
+    """
+
+    class _StopStub:
+        def __init__(self) -> None:
+            self.stopped = False
+
+        def request_stop(self) -> None:
+            self.stopped = True
+
+    stub = _StopStub()
+    registered: dict = {}
+
+    def fake_signal(sig, handler):
+        registered[sig] = handler
+
+    monkeypatch.setattr(signal, "signal", fake_signal)
+    _install_stop_signal_handlers(cast(DefaultRecordingSession, stub))
+    assert signal.SIGINT in registered
+    assert signal.SIGTERM in registered
+    registered[signal.SIGINT](signal.SIGINT, None)
+    assert stub.stopped
+    registered[signal.SIGTERM](signal.SIGTERM, None)
+    assert stub.stopped

@@ -12,6 +12,8 @@ asserted:
 """
 
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,6 +24,7 @@ from screenrec.encoder import (
     FfmpegAudioMuxer,
     FfmpegFrameEncoder,
     NullAudioMuxer,
+    _child_isolation_kwargs,
 )
 
 AUDIO_FORMAT = AudioFormat(8000, 1)
@@ -114,3 +117,16 @@ def test_encoder_finalize_renames_when_no_audio(tmp_path: Path) -> None:
 
     assert muxer.muxed == []
     assert output.is_file()  # video-only intermediate promoted to the output
+
+
+def test_child_isolation_kwargs_shields_ffmpeg_from_ctrl_c() -> None:
+    """The ffmpeg child must be isolated from the console's interrupt signal.
+
+    Without isolation Ctrl+C reaches ffmpeg (same process group), rupturing
+    the encoding pipe and turning a graceful stop into a fatal one.
+    """
+    kwargs = _child_isolation_kwargs()
+    if sys.platform == "win32":
+        assert kwargs == {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    else:
+        assert kwargs == {"start_new_session": True}

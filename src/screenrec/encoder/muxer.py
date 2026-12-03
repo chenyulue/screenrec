@@ -16,7 +16,7 @@ from typing import IO
 from imageio_ffmpeg import get_ffmpeg_exe
 
 from screenrec.audio import AudioFormat
-from screenrec.encoder import EncoderError
+from screenrec.encoder import EncoderError, _child_isolation_kwargs
 
 
 class AudioMuxer(ABC):
@@ -100,7 +100,7 @@ class FfmpegAudioMuxer(AudioMuxer):
             "-shortest",
             output,
         ]
-        result = subprocess.run(cmd, capture_output=True)
+        result = subprocess.run(cmd, capture_output=True, **_child_isolation_kwargs())
         if result.returncode != 0:
             detail = result.stderr.decode(errors="replace").strip()
             raise EncoderError(

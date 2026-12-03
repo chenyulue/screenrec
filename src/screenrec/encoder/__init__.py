@@ -13,6 +13,7 @@ source. ``abort`` retains the stage-1 intermediate as the partial output.
 """
 
 import subprocess
+import sys
 from abc import ABC, abstractmethod
 from contextlib import suppress
 from pathlib import Path
@@ -22,6 +23,19 @@ from imageio_ffmpeg import get_ffmpeg_exe
 
 class EncoderError(RuntimeError):
     """Raised when the ffmpeg encoding pipeline fails."""
+
+
+def _child_isolation_kwargs() -> dict:
+    """Process-group kwargs that keep a child ffmpeg out of the console's
+    interrupt signal. Ctrl+C is delivered to the foreground process group;
+    ffmpeg runs as a child in that group, so without isolation it also
+    receives Ctrl+C and dies — rupturing the encoding pipe and turning a
+    graceful Ctrl+C stop into a fatal one. A new process group (Windows) or
+    session (POSIX) keeps ffmpeg alive so the session can finalize the MP4.
+    """
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
 
 
 # The audio-muxing seam is imported after ``EncoderError`` is defined so the
@@ -113,7 +127,10 @@ class FfmpegFrameEncoder(FrameEncoder):
             str(self._video_tmp),
         ]
         self._proc = subprocess.Popen(
-            cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE
+            cmd,
+            stdin=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            **_child_isolation_kwargs(),
         )
 
     def push(self, frame: bytes) -> None:

@@ -151,20 +151,21 @@ def _stop_on_enter(session: DefaultRecordingSession) -> None:
             break
 
 
-def _install_sigterm_handler(session: DefaultRecordingSession) -> None:
-    """Turn SIGTERM into a graceful stop request (POSIX only).
+def _install_stop_signal_handlers(session: DefaultRecordingSession) -> None:
+    """Turn Ctrl+C (SIGINT) and SIGTERM into graceful stop requests.
 
-    Closing the terminal or ``docker stop`` delivers SIGTERM; without this
-    handler the process is killed outright and the MP4 is never finalized.
+    Without these, Ctrl+C raises KeyboardInterrupt and SIGTERM kills the
+    process outright, so the MP4 is never finalized. Routing both through
+    ``request_stop`` makes them behave like q/Enter: the session's loop
+    exits normally and the encoder finalizes.
     """
-    if sys.platform == "win32":
-        return
 
     def _handler(signum: int, frame: object) -> None:
         session.request_stop()
 
-    with suppress(ValueError, OSError):
-        signal.signal(signal.SIGTERM, _handler)
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with suppress(ValueError, OSError, RuntimeError):
+            signal.signal(sig, _handler)
 
 
 @dataclass(frozen=True)
@@ -292,7 +293,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    _install_sigterm_handler(plan.session)
+    _install_stop_signal_handlers(plan.session)
     try:
         plan.session.run()
     except KeyboardInterrupt:
