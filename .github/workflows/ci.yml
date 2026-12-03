@@ -19,9 +19,10 @@ jobs:
         with:
           python-version: "3.14"
 
-
       - name: Lint
         run: uv run ruff check src tests
+      - name: Format check
+        run: uv run ruff format --check src tests
       - name: Install Xvfb and GUI libs (Linux)
         if: runner.os == 'Linux'
         run: |
