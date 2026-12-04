@@ -10,13 +10,7 @@ Linux aarch64 on an X11 display server.
 uv sync
 ```
 
-On Linux, microphone recording (`--audio`) additionally needs the PortAudio
-system library:
-
-```sh
-sudo apt-get install libportaudio2
-```
-
+Microphone recording (`--audio`) is a Windows-only feature.
 ## Usage
 
 ```sh
@@ -84,10 +78,10 @@ cursor is outside the captured area.
 Pass `--audio` to record the microphone alongside the video; the audio is
 muxed into the same MP4 as AAC. The system default microphone is used;
 `--mic DEVICE` selects another by index or name. Microphone capture is
-PortAudio-based: bundled with the `sounddevice` package on Windows, and the
-`libportaudio2` system package on Linux. If the microphone cannot be
-opened, the recording fails at startup with a clear error; recordings
-without `--audio` are unaffected.
+Windows-only: it relies on the PortAudio-based `sounddevice` package, which
+has no usable Linux build, so on Linux the tool records video without audio
+and `--audio`/`--mic` are rejected with a clear error at startup.
+Recordings without `--audio` are unaffected.
 
 ### Preview window
 

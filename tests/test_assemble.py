@@ -7,6 +7,7 @@ is needed — the subprocess end-to-end tests stay as the real-platform layer.
 
 import argparse
 import signal
+import sys
 from importlib import import_module
 from typing import cast
 
@@ -133,6 +134,9 @@ def test_assemble_invalid_source_raises(monkeypatch, tmp_path) -> None:
 
 def test_assemble_audio_wires_mic_and_muxer(monkeypatch, tmp_path) -> None:
     cli_main = _patch(monkeypatch, tmp_path)
+    # Microphone capture is Windows-only: simulate win32 so the wiring test
+    # runs on the Linux CI arm as well.
+    monkeypatch.setattr(sys, "platform", "win32")
     captured: dict = {}
 
     class _FakeMic:
@@ -164,6 +168,9 @@ def test_assemble_mic_implies_audio(monkeypatch, tmp_path) -> None:
     --audio even when --audio is left at its default (off).
     """
     cli_main = _patch(monkeypatch, tmp_path)
+    # Microphone capture is Windows-only: simulate win32 so the wiring test
+    # runs on the Linux CI arm as well.
+    monkeypatch.setattr(sys, "platform", "win32")
     captured: dict = {}
 
     class _FakeMic:
@@ -183,6 +190,21 @@ def test_assemble_mic_implies_audio(monkeypatch, tmp_path) -> None:
     assert captured["mic_format"] == AudioFormat(44100, 2)
     assert isinstance(captured["muxer"], FfmpegAudioMuxer)
     assert plan.output == tmp_path / "rec.mp4"
+
+
+def test_assemble_audio_rejected_off_windows(monkeypatch, tmp_path) -> None:
+    """Microphone capture is Windows-only: --audio/--mic fail fast elsewhere.
+
+    The sounddevice dependency is a Windows-only install, so on Linux the
+    audio flags must be rejected at assembly time with a clear error instead
+    of failing later on a missing import.
+    """
+    _patch(monkeypatch, tmp_path)
+    monkeypatch.setattr(sys, "platform", "linux")
+    with pytest.raises(ValueError, match="only supported on Windows"):
+        assemble(_args("--audio"))
+    with pytest.raises(ValueError, match="only supported on Windows"):
+        assemble(_args("--mic", "my mic"))
 
 
 def test_assemble_default_wires_no_audio(monkeypatch, tmp_path) -> None:

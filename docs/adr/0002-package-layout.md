@@ -40,7 +40,7 @@ src/screenrec/
 │                             #   single stop owner: run() drives, request_stop()
 │                             #   triggers; owns the audio-drain invariant (_drain_audio)
 ├── audio/                    # audio input boundary: AudioSource ABC,
-│                             #   NoopAudioSource + MicAudioSource (PortAudio)
+│                             #   NoopAudioSource + MicAudioSource (PortAudio, Windows-only)
 ├── preview/                  # Preview ABC: OpenCvPreview (namedWindow/imshow),
 │                             #   resolve_placement
 └── cli/                      # argument parsing, assemble() wiring seam, main()

@@ -6,7 +6,8 @@ seam the recording session pulls from, and ships two implementations:
 - ``NoopAudioSource``: v1's default, producing no audio, so recordings stay
   pure video when ``--audio`` is not given.
 - ``MicAudioSource``: real microphone capture via PortAudio (the
-  ``sounddevice`` package), backgrounded into a bounded queue so the
+- ``MicAudioSource``: real microphone capture via PortAudio (the
+  ``sounddevice`` package), Windows-only, backgrounded into a bounded queue so the
   session's per-frame pull never blocks on the mic.
 
 The session calls ``start`` once at session start and ``stop`` at session
@@ -82,7 +83,9 @@ class MicAudioSource(AudioSource):
     ``stream_factory`` is the test seam: it receives the capture callback
     and returns a stream object with ``start``/``stop``/``close``; the
     default builds a real ``sounddevice.InputStream`` (imported lazily, so
-    the module loads on hosts without PortAudio).
+    the module loads on hosts without PortAudio). Only available on Windows:
+    ``sounddevice`` ships no usable Linux build, so microphone capture is a
+    Windows-only feature.
     """
 
     def __init__(
@@ -101,6 +104,11 @@ class MicAudioSource(AudioSource):
         self._stream: AudioStream | None = None
 
     def _open_stream(self, callback: Callable) -> AudioStream:
+        import sys
+
+        if sys.platform != "win32":
+            raise RuntimeError("microphone capture is only available on Windows")
+
         import sounddevice as sd
 
         return sd.InputStream(
