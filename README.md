@@ -109,5 +109,43 @@ appears in the recording or inside the preview itself.
 
 ## Development
 
-The spec and per-ticket issue tracker live under `.scratch/screenrec-cli/`; the
-accepted architectural decisions are in `docs/adr/`.
+The project is developed with [uv](https://docs.astral.sh/uv/): sync
+dependencies and run every command through `uv`.
+
+```sh
+uv sync              # install dependencies
+uv run pytest        # full test suite (unit + subprocess CLI tests)
+uv run ruff check    # lint
+uv run ruff format   # formatting (CI runs both checks)
+```
+
+### Project layout
+
+The package is split by responsibility; the full module map and dependency
+directions live in `docs/adr/0002-package-layout.md`.
+
+```
+src/screenrec/
+├── capture/       # capture backend boundary: WindowSource, Monitor value
+│                  # types, window matching, cursor capture + highlight
+├── encoder/       # encoding pipeline boundary: FrameEncoder, the
+│                  # AudioSink/MuxStep role seams, shared ffmpeg seam
+├── session/       # recording session lifecycle: run() drives the stop
+│                  # contract, decide_stop owns the failure policy
+├── audio/         # audio input boundary: AudioSource (noop + mic)
+├── preview/       # preview window boundary: Preview, placement policy
+└── cli/           # argument parsing, assemble() wiring seam, main()
+```
+
+Every seam is real (two adapters or an injection point), and each domain
+concept owns exactly one module — see `docs/architecture-deepening.md` for
+the deepening log: the friction each change addressed, what changed, and the
+gains in locality and leverage.
+
+### Documentation
+
+- `GLOSSARY.md` — domain vocabulary; use these terms when discussing the code.
+- `docs/adr/` — accepted architectural decisions.
+- `docs/architecture-deepening.md` — the module-deepening log.
+- `docs/agents/` — process docs for agents (issue tracker, triage labels).
+- `.scratch/screenrec-cli/` — spec and per-ticket issue tracker.
