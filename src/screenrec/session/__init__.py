@@ -21,7 +21,7 @@ from enum import Enum
 from typing import Literal
 
 from screenrec.audio import AudioSource, NoopAudioSource
-from screenrec.capture import WindowRect, WindowSource
+from screenrec.capture import WindowSource
 from screenrec.encoder import AudioSink, FrameEncoder, NullAudioMuxer
 from screenrec.preview import Preview
 
@@ -194,7 +194,7 @@ class DefaultRecordingSession(RecordingSession):
                     "preview window could not be located; refusing to record "
                     "with the preview inside the captured area"
                 )
-            self._source.set_exclude(rect)
+            self._source.sync_exclude(rect)
         self._audio.start()
         self._capture_thread.start()
         self._writer_thread.start()
@@ -386,15 +386,12 @@ class DefaultRecordingSession(RecordingSession):
         preview = self._preview
         if preview is None:
             return
-        last_exclude: WindowRect | None = None
         while not self._stop_event.is_set():
             # The preview window can be dragged while recording: refresh its
-            # live rect on the main thread and rewire the capture erase, so the
+            # live rect on the main thread and sync the capture erase, so the
             # blackout follows the window — and clears once it leaves the area.
             rect = preview.refresh_rect()
-            if rect != last_exclude:
-                self._source.set_exclude(rect)
-                last_exclude = rect
+            self._source.sync_exclude(rect)
             try:
                 frame = self._preview_queue.get(timeout=0.1)
             except queue.Empty:

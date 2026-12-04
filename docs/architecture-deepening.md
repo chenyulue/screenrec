@@ -19,8 +19,9 @@
 | 7 | 解开 encoder↔muxer 纠缠 | `encoder` | 私有导入 + noqa 顺序技巧维系双向环 → 共享接缝 `encoder.ffmpeg`（错误类型/进程隔离/二进制解析） | 共享词汇单一所有者；muxer 独立可导入；环消除 |
 | 8 | 失败策略提升为纯决策 | `session` | `_stop()` 内三处分支编码失败策略 → `decide_stop(error, phase)` 纯决策 + 编排执行 | 规则脱离线程时序可测；编排退化为查表执行 |
 | 9 | AudioMuxer 拆为角色接口 | `encoder`、`session` | 一个 4 方法宽接口服务两个调用方 → `AudioSink`/`MuxStep` 角色接口，实现双角色继承 | 调用方类型恰述依赖；假体随角色收缩 |
+| 10 | 预览排除同步收归 capture | `capture`、`session` | 排除重接决策在 session 显示循环、状态在 capture → `sync_exclude` 幂等同步，逻辑与状态、擦除同归 capture | 不变量逻辑单所有者；显示循环退化为纯泵送 |
 
-**累计改动**：54 个文件，+1789 / −665（含测试）。**校验**：完整测试 127 passed / 2 skipped；全项目 `ruff check` 通过；本次触及的文件 `ruff format` 全部合规。
+**累计改动**：58 个文件，+1871 / −680（含测试）。**校验**：完整测试 130 passed / 2 skipped；全项目 `ruff check` 通过；本次触及的文件 `ruff format` 全部合规。
 
 ---
 
@@ -176,6 +177,16 @@ cursor/platform.py           →  X11Cursor + WinCursor：两侧对称的注入�
 - 新增角色边界测试：session 用仅实现 `AudioSink` 的假体驱动（排空照常），适配器同时满足两个角色。既有接缝契约测试（`used` 跟踪、临时文件生命周期、编码器按 `used` 分流）不变。
 **收益**：leverage——session 的依赖收缩到一个方法，encoder 的依赖恰是它用的三个成员；locality——每个调用方的契约只陈述它依赖的职责；测试假体随角色收缩。
 ---
+### 候选 10：递归预览排除的同步逻辑收归 capture
+**文件**：`src/screenrec/capture/__init__.py`、`src/screenrec/session/__init__.py`、`tests/test_preview.py`
+**摩擦（before）**：递归预览排除的不变量分居三处——rect 来自 `preview.refresh_rect()`，可变状态 `_exclude` 与擦除 `_erase_excluded_window` 在 capture，而"何时重接排除"的决策逻辑在 `session._preview_loop`（维护 `last_exclude` 比较）。搞懂不变量要在三个模块间来回跳。
+**深化（after）**：
+- `WindowSource.set_exclude` → **`sync_exclude`**：内部与当前 `_exclude` 比较，仅在变化时写入（幂等），传 None 清除。排除同步的决策与不变量的状态、擦除同归 capture 模块——一个概念、一个所有者。
+- session 两处调用点改走 `sync_exclude`：`start()` 的一次性接线（首次同步必然写入，行为不变）；`_preview_loop` 退化为纯泵送——刷新 rect → 同步排除 → 泵帧，session 内的 `last_exclude` 跟踪消失，显示循环回到驱动显示的本来职责。
+- `preview` 不变：`refresh_rect` 继续提供 rect（GUI 调用须在主线程，方向不变）。
+- 新增 capture 侧聚焦测面：同 rect 重复同步幂等、rect 变化时重接、传 None 清除；`test_preview.py` 的排除假体与断言随方法改名，行为不变。
+**收益**：locality——不变量的逻辑、状态、擦除同处一个模块；leverage——排除同步的幂等契约在 capture 侧直接测，不经 session 显示循环；session 的显示循环职责收窄。
+---
 ## 四、贯穿四条深化的共同手法
 
 1. **缩小接口、收拢实现**：每条都把"接口接近实现"的浅模块，变成"接口小、实现深"的深模块（`FrameEncoder` 去掉音频方法、`capture` 去掉窗口匹配函数、`WinCursor` 把密集 ctypes 收进类）。
@@ -189,9 +200,9 @@ cursor/platform.py           →  X11Cursor + WinCursor：两侧对称的注入�
 
 **验证**
 
-- 完整测试套件：**127 passed, 2 skipped**。
+- 完整测试套件：**130 passed, 2 skipped**。
 - 全项目 `ruff check`：**All checks passed**。
-- 本次触及的 7 个文件：`ruff format` **全部合规**。
+- 本次触及的 4 个文件：`ruff format` **全部合规**。
 
 **提交历史**
 
@@ -201,7 +212,8 @@ dmuba 重构：录制会话停止契约收归单所有者，run() 唯一驱动�
 ttium 重构：监控表值对象化，Monitor/MonitorTable 封住捕获接缝，预览放置改吃值类型
 modkn 重构：解开 encoder↔muxer 纠缠，共享 ffmpeg 词汇收归 encoder.ffmpeg 单一所有者
 diccu 重构：失败策略提升为纯决策，decide_stop 规则表脱离 _stop() 分支
-重构：AudioMuxer 拆为 AudioSink/MuxStep 角色接口，调用方类型恰述依赖
+fyera 重构：AudioMuxer 拆为 AudioSink/MuxStep 角色接口，调用方类型恰述依赖
+重构：预览排除同步收归 capture，sync_exclude 幂等同步取代 session 侧重接决策
 b8b3c5f 重构：窗口匹配从捕获后端剥离到独立模块，捕获模块退回纯捕获边界
 42f62fa 重构：编码器音频混流剥离到 AudioMuxer 接缝，FrameEncoder 退回纯视频接口
 32a1cf3 chore：ruff 格式化音频与编码器相关文件

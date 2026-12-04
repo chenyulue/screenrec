@@ -228,7 +228,7 @@ def test_preview_window_is_erased_from_captured_frames() -> None:
         cursor_highlight=False,
         sct=cast(MSS, _FakeSct(_white_frame(w, h))),
     )
-    source.set_exclude(WindowRect(10, 8, 4, 3))
+    source.sync_exclude(WindowRect(10, 8, 4, 3))
     frame = source.grab()
     for y in range(8, 11):
         for x in range(10, 14):
@@ -248,7 +248,58 @@ def test_excluded_window_outside_capture_is_noop() -> None:
         cursor_highlight=False,
         sct=cast(MSS, _FakeSct(frame)),
     )
-    source.set_exclude(WindowRect(100, 100, 4, 3))
+    source.sync_exclude(WindowRect(100, 100, 4, 3))
+    assert bytes(source.grab()) == bytes(frame)
+
+
+def test_sync_exclude_is_idempotent_for_the_same_rect() -> None:
+    """Syncing the same rect repeatedly leaves the erase in place."""
+    w, h = 32, 24
+    frame = _white_frame(w, h)
+    source = RegionSource(
+        WindowRect(0, 0, w, h),
+        cursor_highlight=False,
+        sct=cast(MSS, _FakeSct(frame)),
+    )
+    rect = WindowRect(10, 8, 4, 3)
+    source.sync_exclude(rect)
+    source.sync_exclude(rect)
+
+    assert source._exclude == rect
+    assert _pixel(source.grab(), 11, 9, w) == b"\x00\x00\x00\x00"
+
+
+def test_sync_exclude_follows_a_changed_rect() -> None:
+    """A changed rect rewires the erase to the new window."""
+    w, h = 32, 24
+    frame = _white_frame(w, h)
+    source = RegionSource(
+        WindowRect(0, 0, w, h),
+        cursor_highlight=False,
+        sct=cast(MSS, _FakeSct(frame)),
+    )
+    source.sync_exclude(WindowRect(10, 8, 4, 3))
+    source.sync_exclude(WindowRect(20, 8, 4, 3))
+
+    assert source._exclude == WindowRect(20, 8, 4, 3)
+    out = source.grab()
+    assert _pixel(out, 21, 9, w) == b"\x00\x00\x00\x00"
+    assert _pixel(out, 11, 9, w) == b"\xff\xff\xff\xff"
+
+
+def test_sync_exclude_none_clears_the_erase() -> None:
+    """Syncing None removes the erase."""
+    w, h = 32, 24
+    frame = _white_frame(w, h)
+    source = RegionSource(
+        WindowRect(0, 0, w, h),
+        cursor_highlight=False,
+        sct=cast(MSS, _FakeSct(frame)),
+    )
+    source.sync_exclude(WindowRect(10, 8, 4, 3))
+    source.sync_exclude(None)
+
+    assert source._exclude is None
     assert bytes(source.grab()) == bytes(frame)
 
 
@@ -306,12 +357,12 @@ def test_exclude_is_set_before_the_first_captured_frame() -> None:
 
 
 class _RecordingExcludeSource(WindowSource):
-    """Records every rect passed to set_exclude, and serves frames."""
+    """Records every rect passed to sync_exclude, and serves frames."""
 
     def __init__(self) -> None:
         self.excludes: list[WindowRect | None] = []
 
-    def set_exclude(self, rect: WindowRect | None) -> None:
+    def sync_exclude(self, rect: WindowRect | None) -> None:
         self.excludes.append(rect)
         self._exclude = rect
 
